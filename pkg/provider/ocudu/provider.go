@@ -432,8 +432,7 @@ func (p *Provider) PushRuntimeUpdate(
 	// Classify: gNB rejection / oversized / marshal are permanent (their fix is a
 	// watched spec change); a refused handshake needs a slow poll (its fix is
 	// unwatched external state); an unreachable endpoint is transient, returned as-is.
-	var we *wsError
-	if errors.As(err, &we) {
+	if we, ok := errors.AsType[*wsError](err); ok {
 		switch we.retryPolicy() {
 		case wsRetrySlow:
 			return fmt.Errorf("%w: %v", provider.ErrRuntimePushRetryLater, we)

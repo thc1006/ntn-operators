@@ -1715,8 +1715,7 @@ func (r *SatelliteEphemerisReconciler) handleFetchError(
 // error, or 0 if none. Lets a fronting proxy's Retry-After override the default
 // refresh-cadence requeue.
 func retryAfterFrom(err error) time.Duration {
-	var rle *ephemeris.RateLimitError
-	if errors.As(err, &rle) {
+	if rle, ok := errors.AsType[*ephemeris.RateLimitError](err); ok {
 		return rle.RetryAfter
 	}
 	return 0

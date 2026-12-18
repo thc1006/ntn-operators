@@ -35,6 +35,8 @@ linters:
     modernize:
       disable:
         - omitzero
+        # From go 1.27 a literal may skip the embedded type; keep ObjectMeta: metav1.ObjectMeta{...}.
+        - embedlit
     goconst:
       # Test files use repeated literal strings as explicit fixture data
       # (metric names, label values, sample inputs); inlining them is
