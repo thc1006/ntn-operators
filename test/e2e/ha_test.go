@@ -16,7 +16,8 @@ You may obtain a copy of the License at
 // Ginkgo suite (e2e), so `go test -tags=e2e_ha` compiles only this file. Run via `make test-e2e-ha`.
 //
 // Namespace comes from HA_NAMESPACE (default ntn-operators-system, the helm-deploy default). The lease is
-// the controller-runtime leader-election Lease named after LeaderElectionID in cmd/main.go.
+// the controller-runtime leader-election Lease named after LeaderElectionID in cmd/main.go. HA_NODE_EXEC
+// says how the ungraceful test reaches a node (see nodeExec).
 package e2e
 
 import (
@@ -354,7 +355,7 @@ func TestHAGracefulFailover(t *testing.T) {
 
 // ungracefulSkipOrFail skips the ungraceful test locally, but FAILS it under HA_REQUIRE_UNGRACEFUL=1 — a CI
 // job that claims to exercise ungraceful (SIGKILL) failover must actually run it, never skip-then-green when
-// docker/crictl/Kind integration regresses.
+// the node exec/crictl integration regresses.
 func ungracefulSkipOrFail(t *testing.T, format string, args ...any) {
 	t.Helper()
 	if os.Getenv("HA_REQUIRE_UNGRACEFUL") == "1" {
@@ -363,26 +364,37 @@ func ungracefulSkipOrFail(t *testing.T, format string, args ...any) {
 	t.Skipf(format, args...)
 }
 
+// nodeExec returns the command that runs args on node: HA_NODE_EXEC with {node} replaced by the node name,
+// then args. The default reaches a Kind node; `sudo` fits a cluster whose only node is this host.
+func nodeExec(node string, args ...string) *exec.Cmd {
+	prefix := strings.TrimSpace(os.Getenv("HA_NODE_EXEC"))
+	if prefix == "" {
+		prefix = "docker exec {node}"
+	}
+	argv := append(strings.Fields(strings.ReplaceAll(prefix, "{node}", node)), args...)
+	return exec.Command(argv[0], argv[1:]...)
+}
+
 // TestHAUngracefulFailover (#230 item 3): an UNGRACEFUL leader loss (the container SIGKILLed on the node, so
 // the process never runs the lease-release defer) must still fail over — the standby waits out LeaseDuration
 // — and the RTO is recorded. A plain pod delete cannot exercise this: the manager image is distroless, so a
 // pod delete routes through the kubelet's SIGTERM and the manager releases the lease in ~1 s (that is the
 // GRACEFUL path, covered above). To force the no-release path we SIGKILL the container directly via crictl on
-// the Kind node. Requires docker + a Kind node; skipped otherwise. The lower-bound assertion PROVES the
+// its node, reached through nodeExec; skipped when that fails. The lower-bound assertion PROVES the
 // lease-timeout path was taken (a graceful release would be ~1 s), not just that failover eventually happened.
 func TestHAUngracefulFailover(t *testing.T) {
 	e := newHAEnv(t)
 	e.waitReadyManagerPods(t)
 	ld := e.leaseDuration(t) // self-calibrating: RTO bounds derive from the live Lease, not a hard-coded copy
 
-	if _, err := exec.LookPath("docker"); err != nil {
-		ungracefulSkipOrFail(t, "docker not available: the ungraceful (node-level SIGKILL) test needs a Kind cluster")
+	if cmd := nodeExec("", "crictl"); cmd.Err != nil {
+		ungracefulSkipOrFail(t, "cannot reach a node to SIGKILL the leader (%v); set HA_NODE_EXEC, see nodeExec", cmd.Err)
 	}
 
 	// Resolve the CURRENT leader and SIGKILL its container, RETRYING if leadership moves during resolution — a
 	// stale target would make the RTO meaningless. Leadership is stable in steady state, so attempt 0 almost
 	// always wins; we retry rather than skip so a genuine environment regression cannot hide behind a skip. A
-	// missing docker or a failed crictl is an environment fault, not a race, so it goes through
+	// node we cannot reach or a failed crictl is an environment fault, not a race, so it goes through
 	// ungracefulSkipOrFail (fatal under HA_REQUIRE_UNGRACEFUL, skip otherwise).
 	var holder0 string
 	var start time.Time
@@ -410,11 +422,12 @@ func TestHAUngracefulFailover(t *testing.T) {
 		}
 		t.Logf("attempt %d: SIGKILL leader pod=%s node=%s container=%.12s", attempt, leader0, node, cid)
 		// crictl stop --timeout 0 SIGKILLs the container immediately — no SIGTERM, so no lease release.
-		kill := exec.Command("docker", "exec", node, "crictl", "stop", "--timeout", "0", cid)
+		kill := nodeExec(node, "crictl", "stop", "--timeout", "0", cid)
 		if out, err := kill.CombinedOutput(); err != nil {
-			ungracefulSkipOrFail(t, "could not SIGKILL the container via docker/crictl (non-Kind cluster?): %v: %s", err, out)
+			ungracefulSkipOrFail(t, "could not SIGKILL the container with %q (set HA_NODE_EXEC for a non-Kind node): %v: %s",
+				kill.Args, err, out)
 		}
-		start = time.Now() // measure the RTO from the fault, NOT including the docker-exec setup
+		start = time.Now() // measure the RTO from the fault, NOT including the node-exec setup
 		killed = true
 	}
 	if !killed {
