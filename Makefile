@@ -8,11 +8,12 @@ else
 GOBIN=$(shell go env GOBIN)
 endif
 
-# CONTAINER_TOOL defines the container tool to be used for building images.
-# Be aware that the target commands are only tested with Docker which is
-# scaffolded by default. However, you might want to replace it to use other
-# tools. (i.e. podman)
-CONTAINER_TOOL ?= docker
+# CONTAINER_TOOL defines the container tool to be used for building images and
+# running kpt functions. CI uses docker; podman is picked when docker is not installed.
+CONTAINER_TOOL ?= $(if $(shell command -v docker),docker,$(if $(shell command -v podman),podman,docker))
+# CONTAINER_BUILD_EXTRA_ARGS is added to each `$(CONTAINER_TOOL) build`, e.g. --network=host when
+# podman passes the host's proxy on 127.0.0.1 into a build, where it is unreachable.
+CONTAINER_BUILD_EXTRA_ARGS ?=
 
 # Setting SHELL to bash allows bash commands to be executed by recipes.
 # Options are set to exit when a recipe line exits non-zero or a piped command fails.
@@ -87,7 +88,7 @@ bundle-verify-sync: ## Verify OLM bundle CRD copies match config/crd/bases/ (CI 
 
 .PHONY: bundle-build
 bundle-build: bundle ## Build the OLM bundle image.
-	$(CONTAINER_TOOL) build -f bundle.Dockerfile -t $(BUNDLE_IMG) .
+	$(CONTAINER_TOOL) build $(CONTAINER_BUILD_EXTRA_ARGS) -f bundle.Dockerfile -t $(BUNDLE_IMG) .
 
 .PHONY: bundle-push
 bundle-push: bundle-build ## Push the OLM bundle image.
@@ -177,7 +178,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build -t ${IMG} .
+	$(CONTAINER_TOOL) build $(CONTAINER_BUILD_EXTRA_ARGS) -t ${IMG} .
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
@@ -238,6 +239,8 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 KPT ?= kpt
 KPT_VERSION ?= v1.0.0-beta.65
 NEPHIO_PKGS := nephio/packages/ntn-operators-crds nephio/packages/ntn-workloads-sample
+# kpt accepts only docker, podman and nerdctl here; any other CONTAINER_TOOL, such as "sudo docker", means docker.
+KRM_FN_RUNTIME ?= $(or $(firstword $(filter podman nerdctl,$(notdir $(CONTAINER_TOOL)))),docker)
 
 .PHONY: nephio-install-tools
 nephio-install-tools: ## Install kpt CLI (Linux/macOS amd64) into $(GOPATH)/bin.
@@ -272,12 +275,12 @@ nephio-render: ## Run 'kpt fn render' on both Nephio packages.
 	@set -e; \
 	for pkg in $(NEPHIO_PKGS); do \
 	  echo "==> $$pkg"; \
-	  $(KPT) fn render "$$pkg"; \
+	  KRM_FN_RUNTIME="$(KRM_FN_RUNTIME)" $(KPT) fn render "$$pkg"; \
 	done
 
 .PHONY: nephio-validate
 nephio-validate: ## Run the Nephio package validation suite (test/nephio/validate.sh).
-	@bash test/nephio/validate.sh
+	@KRM_FN_RUNTIME="$(KRM_FN_RUNTIME)" bash test/nephio/validate.sh
 
 .PHONY: nephio-verify-sync
 nephio-verify-sync: ## Verify CRD package copies match config/crd/bases/ (CI drift check).
