@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build the manager binary. Builder base pinned by digest for reproducibility.
-FROM golang:1.26.5@sha256:3aff6657219a4d9c14e27fb1d8976c49c29fddb70ba835014f477e1c70636647 AS builder
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
 ARG TARGETOS
 ARG TARGETARCH
 

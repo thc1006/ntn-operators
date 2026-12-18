@@ -67,7 +67,7 @@ graph TB
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.27+
 - Kubernetes 1.31+ (CEL validation, incl. the IP-address library used to validate the gNB remote-control endpoint)
 - kubectl
 - Helm v3.16+ (optional, for Helm-based install)
