@@ -304,7 +304,10 @@ KIND ?= kind
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
-GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
+# With .custom-gcl.yml, lint uses a custom golangci-lint built with its plugins. Its name holds the Go
+# that builds it and the config's checksum, so changing either builds a new one.
+GOLANGCI_LINT_GO = $(shell go env GOVERSION | cut -d' ' -f1)
+GOLANGCI_LINT = $(LOCALBIN)/golangci-lint$(if $(wildcard .custom-gcl.yml),-custom-$(GOLANGCI_LINT_VERSION)-$(GOLANGCI_LINT_GO)-$(shell cksum < .custom-gcl.yml | cut -d' ' -f1))
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -346,13 +349,12 @@ $(ENVTEST): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
-$(GOLANGCI_LINT): $(LOCALBIN)
-	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
-	@test -f .custom-gcl.yml && { \
-		echo "Building custom golangci-lint with plugins..." && \
-		$(GOLANGCI_LINT) custom --destination $(LOCALBIN) --name golangci-lint-custom && \
-		mv -f $(LOCALBIN)/golangci-lint-custom $(GOLANGCI_LINT); \
-	} || true
+$(LOCALBIN)/golangci-lint: $(LOCALBIN)
+	$(call go-install-tool,$(LOCALBIN)/golangci-lint,github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
+$(LOCALBIN)/golangci-lint-custom-%: | $(LOCALBIN)/golangci-lint
+	@echo "Building custom golangci-lint with plugins..."
+	GOTOOLCHAIN=$(GOLANGCI_LINT_GO) "$(LOCALBIN)/golangci-lint" custom --version "$(GOLANGCI_LINT_VERSION)" \
+		--destination "$(LOCALBIN)" --name "$(notdir $@)"
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary
