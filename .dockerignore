@@ -2,9 +2,21 @@
 # Ignore everything by default and re-include only needed files
 **
 
-# Re-include Go source files (but not *_test.go)
-!**/*.go
+# Re-include the Go source directories (but not tests). They are listed by name because
+# buildah (podman build) skips an excluded directory unless an exception starts with its
+# path, so `!**/*.go` re-includes nothing there. A new top-level package must be added here.
+!api/
+!cmd/
+!internal/
+!pkg/
 **/*_test.go
+**/testdata/
+# Local files .gitignore lists, which would otherwise enter the context from those directories.
+**/*.swp
+**/*.test
+**/cover.out
+**/cover_*.out
+**/.DS_Store
 
 # Re-include Go module files
 !go.mod
