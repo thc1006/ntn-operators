@@ -122,14 +122,14 @@ func buildPromClient(endpoint string, httpClient *http.Client) (QueryClient, err
 	return &promClient{api: promv1.NewAPI(api)}, nil
 }
 
-// promClient adapts promv1.API to QueryClient. The upstream API returns
-// (model.Value, Warnings, error); we drop Warnings here — caller logs go
-// through the controller's logger, not this layer.
+// promClient adapts promv1.API to QueryClient. The upstream API also returns
+// Warnings and Infos; we drop them here because caller logs go through the
+// controller's logger, not this layer.
 type promClient struct {
 	api promv1.API
 }
 
 func (c *promClient) Query(ctx context.Context, q string, ts time.Time) (model.Value, error) {
-	v, _, err := c.api.Query(ctx, q, ts)
+	v, _, _, err := c.api.Query(ctx, q, ts)
 	return v, err
 }
