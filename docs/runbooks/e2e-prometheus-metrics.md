@@ -163,15 +163,27 @@ kubectl patch satelliteephemeris oneweb-constellation \
 
 ## 6. Run the operator
 
-Option A — as a local Go process (fastest iteration):
+The operator refuses a Prometheus endpoint that resolves to a private IP,
+such as the ClusterIP of `prometheus.ntn-e2e.svc`, unless its host is listed
+in `--prometheus-allowed-endpoint-hosts`. Without it the NTNSlice reports
+`MetricsUnavailable: ... connection to private/reserved IP address is blocked`.
+
+Option A: a local Go process (fastest iteration). The host usually cannot
+resolve `prometheus.ntn-e2e.svc`, so port-forward Prometheus, change
+`spec.metricsSource.prometheus.endpoint` in `05-ntnslice.yaml` to
+`http://localhost:9091` before step 7, and list `localhost` instead:
 
 ```bash
+kubectl -n ntn-e2e port-forward svc/prometheus 9091:9090 &
 go run ./cmd --health-probe-bind-address=:8081 \
              --metrics-bind-address=0 \
-             --leader-elect=false
+             --leader-elect=false \
+             --prometheus-allowed-endpoint-hosts=localhost
 ```
 
-Option B — `make deploy` after `make docker-build docker-push`.
+Option B: `make deploy` after `make docker-build docker-push`, with
+`--prometheus-allowed-endpoint-hosts=prometheus.ntn-e2e.svc` added to the
+manager args (Helm: `manager.args`).
 
 ## 7. Apply the NTNSlice and observe
 
