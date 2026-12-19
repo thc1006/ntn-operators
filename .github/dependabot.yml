@@ -9,6 +9,14 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps):"
+    groups:
+      kubernetes:
+        patterns:
+          - "k8s.io/*"
+    ignore:
+      # A k8s.io minor needs a controller-runtime built on it; bump the two together by hand.
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
