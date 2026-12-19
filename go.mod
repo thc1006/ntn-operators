@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/akhenakh/sgp4 v1.0.7
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.17
 	github.com/go-logr/logr v1.4.4
 	github.com/onsi/ginkgo/v2 v2.32.0
 	github.com/onsi/gomega v1.42.1
