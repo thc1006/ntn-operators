@@ -77,6 +77,8 @@ type SatelliteEphemerisReconciler struct {
 	Fetcher                 ephemeris.GPFetcher          // CelesTrak fetcher
 	SpaceTrackFetcher       *ephemeris.SpaceTrackFetcher // SpaceTrack fetcher (nil = disabled)
 
+	SourceHostAllowlist netutil.EndpointAllowlist // CelesTrak source hosts (#227); empty permits all
+
 	// Now returns the current time; nil defaults to time.Now(). Injected in tests to make two
 	// clock-dependent behaviours deterministic: the propagation epoch (sampled at PROPAGATION time,
 	// not reconcile-start) and the fetch-retry backoff window (cacheServe's suppression gate and the
@@ -241,8 +243,8 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// break SIB19 continuity.
 	outcome, earlyResult, earlyErr := r.acquireOMMs(ctx, req, eph, effectiveInterval, now, &clampWarning)
 	if earlyResult != nil {
-		// obtainOMMs only early-returns on no-usable-data outcomes: a refused insecure
-		// URL, or a fetch error with no cache to fall back on. Readiness 0 either way
+		// acquireOMMs early-returns only without usable data: a refused source host or insecure
+		// URL, or a setup or fetch failure with no cache to fall back on. Readiness 0 either way
 		// (served-cache and fresh/304 do NOT early-return — they reach the 1 below).
 		ntnmetrics.GPFetchReady.With(prometheus.Labels{"namespace": eph.Namespace, "ephemeris": eph.Name}).Set(0)
 		return *earlyResult, earlyErr
@@ -737,6 +739,9 @@ func fetchRetryDelay(fetchErr error, effectiveInterval time.Duration, failures i
 	case errors.Is(fetchErr, ephemeris.ErrRateLimited):
 		// Honor the source's policy (and any Retry-After); never faster than the refresh floor.
 		return max(effectiveInterval, retryAfterFrom(fetchErr))
+	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed):
+		// A redirect off --ephemeris-allowed-source-hosts; probe once per interval, like the cold path.
+		return effectiveInterval
 	case errors.Is(fetchErr, ephemeris.ErrAuthFailed):
 		// Bad credentials will not fix themselves, and hammering the login endpoint risks a
 		// lockout — but the refresh interval (up to 24h) is far too long to wait for RECOVERY
@@ -763,6 +768,7 @@ const (
 	fetchErrTransient   fetchErrClass = iota // network/DNS/5xx/timeout/parse: the 1m,2m,4m… ramp
 	fetchErrRateLimited                      // HTTP 403 / Retry-After: honor the source's cadence
 	fetchErrAuth                             // bad credentials: bounded re-probe (maxAuthRetryBackoff)
+	fetchErrNotAllowed                       // redirect off the source-host allow-list: once per interval
 )
 
 // classifyFetchErrClass buckets err; a nil err classifies as transient (the zero value), which is
@@ -773,6 +779,8 @@ func classifyFetchErrClass(err error) fetchErrClass {
 		return fetchErrRateLimited
 	case errors.Is(err, ephemeris.ErrAuthFailed):
 		return fetchErrAuth
+	case errors.Is(err, netutil.ErrEndpointNotAllowed):
+		return fetchErrNotAllowed
 	default:
 		return fetchErrTransient
 	}
@@ -844,6 +852,7 @@ func (r *SatelliteEphemerisReconciler) cacheServe(
 // acquireOMMs is the whole "where do this reconcile's OMMs come from" state machine, in one
 // place. Order matters, and it is the order that keeps SIB19 alive:
 //
+//  0. A CelesTrak source host off --ephemeris-allowed-source-hosts → refuse; no cache is served.
 //  1. Cache can answer (inside the refresh window, or inside a failed fetch's retry backoff) →
 //     serve it WITHOUT contacting the source and WITHOUT reading the credential Secret.
 //  2. Otherwise a real fetch is due → build the fetcher (this is what reads the Secret).
@@ -864,6 +873,11 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 ) (ommFetchOutcome, *ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
+	if refusal := r.sourceHostRefusal(eph); refusal != nil {
+		res, err := r.handleSourceHostNotAllowed(ctx, eph, refusal, effectiveInterval, clamp)
+		return ommFetchOutcome{}, &res, err
+	}
+
 	// Cold-start / failover continuity: hydrate last-good OMMs from the persisted ConfigMap
 	// before deciding fetch-vs-serve, so a restart mid-outage still re-propagates. No-ops when
 	// warm or when nothing valid is persisted.
@@ -883,7 +897,7 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 		// always replaying a fetch failure.
 		return ommFetchOutcome{
 			result: c.result, servedCacheOnError: true,
-			cacheServeErr: c.lastFetchErr, serveReason: reasonFetchFailedServingCache,
+			cacheServeErr: c.lastFetchErr, serveReason: fetchFailServeReason(c.lastFetchErr),
 		}, nil, nil
 	case cacheServeNone:
 	}
@@ -933,6 +947,45 @@ func (r *SatelliteEphemerisReconciler) handleSetupFailure(
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
+}
+
+// sourceHostRefusal applies --ephemeris-allowed-source-hosts (#227) to a CelesTrak source.
+// SpaceTrack is exempt: it only contacts the API base set in cmd/main.go.
+func (r *SatelliteEphemerisReconciler) sourceHostRefusal(eph *ntnv1alpha1.SatelliteEphemeris) error {
+	if eph.Spec.Source.Type != sourceTypeCelesTrak || r.SourceHostAllowlist.Empty() {
+		return nil
+	}
+	if err := r.SourceHostAllowlist.Check(eph.Spec.Source.URL); err != nil {
+		return fmt.Errorf("refused by --ephemeris-allowed-source-hosts: %w", err)
+	}
+	return nil
+}
+
+// handleSourceHostNotAllowed fails closed: any cache came from the refused host, so none is
+// served. The list changes only on restart and the URL only on a spec edit, hence the slow requeue.
+func (r *SatelliteEphemerisReconciler) handleSourceHostNotAllowed(
+	ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, refusal error,
+	effectiveInterval time.Duration, clamp *clampWarn,
+) (ctrl.Result, error) {
+	episode := conditionEpisodeChanged(
+		meta.FindStatusCondition(eph.Status.Conditions, ntnv1alpha1.ConditionGPDataFetched),
+		metav1.ConditionFalse, reasonSourceHostNotAllowed, eph.Generation)
+	meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
+		Type:               ntnv1alpha1.ConditionGPDataFetched,
+		Status:             metav1.ConditionFalse,
+		Reason:             reasonSourceHostNotAllowed,
+		Message:            refusal.Error(),
+		ObservedGeneration: eph.Generation,
+	})
+	invalidatePassPredictionStatus(eph)
+	if err := r.persistEphStatus(ctx, eph, clamp); err != nil {
+		return ctrl.Result{}, err
+	}
+	if episode && r.Recorder != nil {
+		r.Recorder.Eventf(eph, nil, corev1.EventTypeWarning,
+			reasonSourceHostNotAllowed, reasonSourceHostNotAllowed, "%s", refusal.Error())
+	}
+	return ctrl.Result{RequeueAfter: effectiveInterval}, nil
 }
 
 // matchingCache returns the cache entry whose raw upstream payload belongs to THIS object and
@@ -1744,7 +1797,17 @@ type ommFetchOutcome struct {
 const (
 	reasonFetchFailedServingCache = "FetchFailedServingCache"
 	reasonSetupFailedServingCache = "FetcherSetupFailedServingCache"
+	reasonSourceHostNotAllowed    = "SourceHostNotAllowed" // off --ephemeris-allowed-source-hosts (#227)
 )
+
+// fetchFailServeReason is the reason for serving cache after fetchErr. Both cache paths use it,
+// so the condition does not flap between a failed fetch and the backoff that replays it.
+func fetchFailServeReason(fetchErr error) string {
+	if errors.Is(fetchErr, netutil.ErrEndpointNotAllowed) {
+		return reasonSourceHostNotAllowed
+	}
+	return reasonFetchFailedServingCache
+}
 
 // obtainOMMs resolves the OMM data for this reconcile (Step 4b/5). It returns the
 // outcome plus an optional early Reconcile result: non-nil when the caller must
@@ -1802,7 +1865,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 			log.Info("GP fetch failed; serving last cached OMMs for SIB19 continuity",
 				"err", fetchErr.Error(), "cacheAge", now.Sub(c.result.FetchedAt).String(),
 				"nextFetchAttempt", c.nextFetchAttempt.UTC().String(), "consecutiveFailures", c.fetchFailures)
-			return ommFetchOutcome{result: c.result, servedCacheOnError: true, cacheServeErr: fetchErr, serveReason: reasonFetchFailedServingCache}, nil, nil
+			return ommFetchOutcome{result: c.result, servedCacheOnError: true, cacheServeErr: fetchErr, serveReason: fetchFailServeReason(fetchErr)}, nil, nil
 		}
 		// No cache to serve: nothing to keep fresh, so the fetch backoff IS the reconcile
 		// cadence here (the wipe path) — unchanged.
@@ -1860,6 +1923,9 @@ func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason
 		// fix it, so requeue slowly (recovers on the spec edit that also bumps generation)
 		// instead of hammering the workqueue's exponential backoff. #222 review.
 		return "InvalidSourceURL", effectiveInterval, false
+	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed):
+		// The GP client refused a redirect off --ephemeris-allowed-source-hosts; also config.
+		return reasonSourceHostNotAllowed, effectiveInterval, false
 	default:
 		return "FetchFailed", 0, true
 	}
@@ -1872,6 +1938,12 @@ func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason
 // existence or key shape. #222 review blocker 3.
 var errSpaceTrackCredentialUnavailable = errors.New("Space-Track credentials unavailable or not authorized")
 
+// Supported spec.source.type values.
+const (
+	sourceTypeCelesTrak  = "CelesTrak"
+	sourceTypeSpaceTrack = "SpaceTrack"
+)
+
 // fetcherForSource returns the appropriate GPFetcher for the source type.
 // For SpaceTrack, it also loads credentials from the referenced Secret.
 func (r *SatelliteEphemerisReconciler) fetcherForSource(
@@ -1880,13 +1952,13 @@ func (r *SatelliteEphemerisReconciler) fetcherForSource(
 	log := logf.FromContext(ctx)
 	log.V(1).Info("selecting fetcher", "sourceType", eph.Spec.Source.Type)
 	switch eph.Spec.Source.Type {
-	case "CelesTrak":
+	case sourceTypeCelesTrak:
 		if r.Fetcher == nil {
 			return nil, fmt.Errorf("CelesTrak fetcher is not configured")
 		}
 		return r.Fetcher, nil
 
-	case "SpaceTrack":
+	case sourceTypeSpaceTrack:
 		if r.SpaceTrackFetcher == nil {
 			return nil, fmt.Errorf("SpaceTrack fetcher is not configured")
 		}

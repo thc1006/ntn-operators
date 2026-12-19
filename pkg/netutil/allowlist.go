@@ -79,6 +79,9 @@ func ParseEndpointAllowlist(csv string) EndpointAllowlist {
 	return EndpointAllowlist{hosts: hosts}
 }
 
+// Empty reports whether the list has no hosts, which Check treats as permit-all.
+func (a EndpointAllowlist) Empty() bool { return len(a.hosts) == 0 }
+
 // ContainsHost reports whether a bare hostname is in the allowlist.
 // It lowercases the input for DNS-equivalent matching (allowlist hosts
 // are stored lowercased by ParseEndpointAllowlist). Unlike Check, this

@@ -61,7 +61,8 @@ dropped sync.
 kubectl describe satelliteephemeris <ephemeris> -n "$NS"
 # Conditions to read:
 #   GPDataFetched=False  → the fetch itself is failing (reason: RateLimited / AuthFailed /
-#                          FetchFailed / FetcherSetupFailed / InsecureURL — full set under NTNGPFetchNotReady)
+#                          FetchFailed / FetcherSetupFailed / InsecureURL / SourceHostNotAllowed —
+#                          full set under NTNGPFetchNotReady)
 #   EphemerisEpochStale=True with the offending NORAD IDs in the message
 #   GPDataParsed / PassesPredicted → whether anything downstream still ran
 ```
@@ -353,8 +354,10 @@ failed reconcile, so it catches a pipeline that never came up (bad credentials
 Secret, DNS/egress blocked, an insecure `http://` source refused, or the source
 persistently erroring with no cache). **Diagnose:** the SatelliteEphemeris
 `GPDataFetched` condition reason (`FetcherSetupFailed`, `InsecureURL`,
-`FetchFailed`, `AuthFailed`, `RateLimited`), then network egress / credentials /
-source URL. **Escalate** to the ephemeris data owner or the platform (egress).
+`FetchFailed`, `AuthFailed`, `RateLimited`, `SourceHostNotAllowed`), then network
+egress / credentials / source URL. `SourceHostNotAllowed` means the source URL's
+host, or a host it redirected to, is not in `--ephemeris-allowed-source-hosts`:
+fix the URL or add the host to the flag. **Escalate** to the ephemeris data owner or the platform (egress).
 
 ---
 

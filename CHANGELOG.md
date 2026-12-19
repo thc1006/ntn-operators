@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **New opt-in `--ephemeris-allowed-source-hosts` allow-list confines CelesTrak ephemeris fetches to
+  admin-sanctioned hosts (#227).** A `SatelliteEphemeris` `spec.source.url` is set by the CR author, so
+  for a CelesTrak source the operator would otherwise `GET` from any host the author names (the SSRF-safe
+  dialer blocks private IPs, not arbitrary public hosts). With the flag set, a source host off the list is
+  refused before any dial: the CR reports `SourceHostNotAllowed`, its pass windows are cleared, and no
+  cached data from that host is served. A redirect must stay on the listed hosts too; a refused redirect
+  is retried once per refresh interval while the cache from the listed URL keeps SIB19 alive. Empty
+  (default) changes nothing. SpaceTrack is not gated: it only contacts the API base hardcoded in
+  `cmd/main.go`, which is also the only place Space-Track credentials go.
+
 - **The `remoteControl` endpoint allow-list now gates plaintext pushes too, not only credentialed ones.**
   `--remote-control-allowed-endpoint-hosts` previously refused only a *credentialed* (`remoteControl.tls`)
   push to a non-allowlisted host (closing bearer exfiltration); a *plaintext* `ws://` push escaped it, so

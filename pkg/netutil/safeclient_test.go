@@ -322,6 +322,27 @@ func TestNewSafeHTTPClient_RedirectAllowlist(t *testing.T) {
 	})
 }
 
+// TestNewSafeHTTPClient_RedirectHostAllowlist checks that a redirect off the list is refused,
+// and reported as such, even when the exemption or the downgrade check would decide first.
+func TestNewSafeHTTPClient_RedirectHostAllowlist(t *testing.T) {
+	client := NewSafeHTTPClient(5*time.Second,
+		WithPrivateHostAllowlist(ParseEndpointAllowlist("localhost,mirror.internal")),
+		WithRedirectHostAllowlist(ParseEndpointAllowlist("localhost")))
+
+	req, _ := http.NewRequest("GET", "http://LocalHost/gp", nil)
+	if err := client.CheckRedirect(req, []*http.Request{{}}); err != nil {
+		t.Fatalf("redirect to a listed host: %v", err)
+	}
+	req, _ = http.NewRequest("GET", "http://mirror.internal/gp", nil)
+	if err := client.CheckRedirect(req, []*http.Request{{}}); !errors.Is(err, ErrEndpointNotAllowed) {
+		t.Fatalf("redirect off the list: got %v, want ErrEndpointNotAllowed", err)
+	}
+	from, _ := http.NewRequest("GET", "https://localhost/gp", nil)
+	if err := client.CheckRedirect(req, []*http.Request{from}); !errors.Is(err, ErrEndpointNotAllowed) {
+		t.Fatalf("https->http redirect off the list: got %v, want ErrEndpointNotAllowed", err)
+	}
+}
+
 // parseHostPort extracts the host portion of a URL like
 // "http://127.0.0.1:38491/" → "127.0.0.1".
 func parseHostPort(raw string) (string, error) {
