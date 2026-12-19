@@ -20,9 +20,11 @@ updates:
     commit-message:
       prefix: "chore(ci):"
 
-  # Docker (Dockerfile, if added later)
+  # Docker
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/cmd/test-metrics-exporter"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
