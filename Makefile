@@ -360,7 +360,7 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 # $2 - package url which can be installed
 # $3 - specific version of package
 define go-install-tool
-@[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$(1)-$(3)" ] && \
+@[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$(realpath "$(1)-$(3)")" ] && \
 built="$$(go version "$(1)-$(3)" | sed 's/.*: //; s/ .*//')" && current="$$(go env GOVERSION | cut -d' ' -f1)" && \
 [ "$$(printf '%s\n' "$$built" "$$current" | sort -V | tail -n1)" = "$$built" ] || { \
 set -e; \
