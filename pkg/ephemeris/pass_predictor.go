@@ -271,6 +271,14 @@ func predictSingle(
 		start, stop, DefaultStepSeconds,
 	)
 	if err != nil {
+		// A pass still open where SGP4 stops propagating (a decaying satellite) fails the whole
+		// call, so retry up to the last time it propagates to keep the passes before it.
+		passes, err = tle.GeneratePasses(
+			gs.Latitude, gs.Longitude, gs.Altitude,
+			start, lastPropagatable(tle, start, stop), DefaultStepSeconds,
+		)
+	}
+	if err != nil {
 		// Propagation errors (e.g., decayed satellite) are non-fatal; skip this satellite.
 		return nil, nil
 	}
@@ -318,6 +326,19 @@ func predictSingle(
 	return results, nil
 }
 
+// lastPropagatable returns the last DefaultStepSeconds sample in [start, stop] before the first
+// one tle cannot propagate, or stop if it propagates them all.
+func lastPropagatable(tle *sgp4.TLE, start, stop time.Time) time.Time {
+	last := start
+	for t := start; !t.After(stop); t = t.Add(DefaultStepSeconds * time.Second) {
+		if _, err := tle.FindPositionAtTime(t); err != nil {
+			return last
+		}
+		last = t
+	}
+	return stop
+}
+
 const (
 	// maskCrossingIterations bounds the mask-crossing bisection. A LEO half-pass
 	// arc is at most a few hundred seconds, so this many halvings resolve the
@@ -331,8 +352,9 @@ const (
 
 // elevationAt returns the topocentric elevation (degrees) of the satellite as
 // seen from observer at time t. It mirrors the private elevation helper inside
-// akhenakh/sgp4's GeneratePasses, which is what lets us re-derive the
-// minElevation crossings the library itself only computes at the 0° horizon.
+// akhenakh/sgp4's GeneratePasses, so trimPassToMask can find the minElevation
+// crossings itself: GeneratePassesMinElevation can miss a pass that stays above
+// minElevation for less than one step.
 func elevationAt(tle *sgp4.TLE, observer *sgp4.Location, t time.Time) (float64, error) {
 	eci, err := tle.FindPositionAtTime(t)
 	if err != nil {
