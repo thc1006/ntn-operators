@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RemoteControlEndpointNotAllowed`: it fires before the Secret read and reflects admin egress policy,
   not Secret state, so folding it into the uniform credential reason would be inaccurate and needless.
 
+- **The endpoint allow-lists no longer match a non-ASCII host.** They compared lowercased hosts, and
+  `strings.ToLower` turns U+0130 into `i`, so `https://mİrror.internal` matched `mirror.internal` while
+  net/http dialed its punycode form, `xn--mirror-qyd.internal`. With a list set, a non-ASCII host is now
+  refused; list an internationalized name in its `xn--` form. This affects
+  `--prometheus-allowed-endpoint-hosts` and `--remote-control-allowed-endpoint-hosts`.
+
 ### Added
 
 - **The durable OMM cache is now observable, and its silent failure modes alert.** Persisting the

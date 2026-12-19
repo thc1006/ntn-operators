@@ -162,3 +162,21 @@ func TestEndpointAllowlist_ErrEndpointNotAllowed_IncludesHost(t *testing.T) {
 		t.Errorf("error should identify offending host, got: %v", err)
 	}
 }
+
+// TestEndpointAllowlist_NonASCIIHostNeverMatches: "m\u0130rror.internal" lowercases to
+// "mirror.internal", but net/http dials xn--mirror-qyd.internal, another name.
+func TestEndpointAllowlist_NonASCIIHostNeverMatches(t *testing.T) {
+	a := netutil.ParseEndpointAllowlist("mirror.internal")
+	if err := a.Check("https://m\u0130rror.internal/gp"); !errors.Is(err, netutil.ErrEndpointNotAllowed) {
+		t.Errorf("Check: got %v, want ErrEndpointNotAllowed", err)
+	}
+	if a.ContainsHost("m\u0130rror.internal") {
+		t.Error("ContainsHost matched a non-ASCII host")
+	}
+	if !a.ContainsHost("MIRROR.internal") || a.Check("https://MIRROR.internal/gp") != nil {
+		t.Error("an ASCII host in another case must still match")
+	}
+	if err := (netutil.EndpointAllowlist{}).Check("https://m\u0130rror.internal/gp"); err != nil {
+		t.Errorf("an empty list must still permit it: %v", err)
+	}
+}
