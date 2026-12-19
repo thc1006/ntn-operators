@@ -76,7 +76,7 @@ jobs:
       # Makefile's parse-time `$(shell go env ...)` runs against the runner's system Go and can trigger a
       # toolchain download before setup-go warms its cache.
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -99,7 +99,7 @@ jobs:
             || { echo "FAIL: generated artifacts are stale — run 'make manifests generate bundle' and commit"; exit 1; }
 
       - name: Install Kind
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
 
@@ -215,7 +215,7 @@ jobs:
           set -euo pipefail
           # verify_ha_topology.py imports PyYAML. ubuntu runners ship it, but make the dependency explicit:
           # use the preinstalled copy, else install a pinned one, rather than silently relying on the image.
-          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2'
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.5'
           ./bin/helm template t ./dist/chart -n ntn-system --set podDisruptionBudget.enable=true > /tmp/ha_topology.yaml
           python3 hack/verify_ha_topology.py /tmp/ha_topology.yaml
           python3 hack/verify_ha_topology_selftest.py /tmp/ha_topology.yaml
@@ -417,7 +417,7 @@ jobs:
 
       - name: Upload failure diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ha-failure-diagnostics
           path: /tmp/diagnostics
