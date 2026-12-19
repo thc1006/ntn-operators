@@ -887,7 +887,7 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 		// always replaying a fetch failure.
 		return ommFetchOutcome{
 			result: c.result, servedCacheOnError: true,
-			cacheServeErr: c.lastFetchErr, serveReason: reasonFetchFailedServingCache,
+			cacheServeErr: c.lastFetchErr, serveReason: fetchFailServeReason(c.lastFetchErr),
 		}, nil, nil
 	case cacheServeNone:
 	}
@@ -1756,11 +1756,19 @@ type ommFetchOutcome struct {
 const (
 	reasonFetchFailedServingCache = "FetchFailedServingCache"
 	reasonSetupFailedServingCache = "FetcherSetupFailedServingCache"
-	// reasonSourceHostNotAllowed marks a fetch refused because the source host is not in the
-	// operator's --ephemeris-allowed-source-hosts allow-list (#227) — a policy refusal distinct
-	// from a credential/setup failure, so an admin can alert on it specifically.
+	// reasonSourceHostNotAllowed is a source or redirect host refused by
+	// --ephemeris-allowed-source-hosts (#227); its own reason so an admin can alert on it.
 	reasonSourceHostNotAllowed = "SourceHostNotAllowed"
 )
+
+// fetchFailServeReason is the reason for serving cache after fetchErr. Both cache paths use it,
+// so the condition does not flap between a failed fetch and the backoff that replays it.
+func fetchFailServeReason(fetchErr error) string {
+	if errors.Is(fetchErr, netutil.ErrEndpointNotAllowed) {
+		return reasonSourceHostNotAllowed
+	}
+	return reasonFetchFailedServingCache
+}
 
 // obtainOMMs resolves the OMM data for this reconcile (Step 4b/5). It returns the
 // outcome plus an optional early Reconcile result: non-nil when the caller must
@@ -1818,7 +1826,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 			log.Info("GP fetch failed; serving last cached OMMs for SIB19 continuity",
 				"err", fetchErr.Error(), "cacheAge", now.Sub(c.result.FetchedAt).String(),
 				"nextFetchAttempt", c.nextFetchAttempt.UTC().String(), "consecutiveFailures", c.fetchFailures)
-			return ommFetchOutcome{result: c.result, servedCacheOnError: true, cacheServeErr: fetchErr, serveReason: reasonFetchFailedServingCache}, nil, nil
+			return ommFetchOutcome{result: c.result, servedCacheOnError: true, cacheServeErr: fetchErr, serveReason: fetchFailServeReason(fetchErr)}, nil, nil
 		}
 		// No cache to serve: nothing to keep fresh, so the fetch backoff IS the reconcile
 		// cadence here (the wipe path) — unchanged.
@@ -1876,6 +1884,9 @@ func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason
 		// fix it, so requeue slowly (recovers on the spec edit that also bumps generation)
 		// instead of hammering the workqueue's exponential backoff. #222 review.
 		return "InvalidSourceURL", effectiveInterval, false
+	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed):
+		// The GP client refused a redirect off --ephemeris-allowed-source-hosts; also config.
+		return reasonSourceHostNotAllowed, effectiveInterval, false
 	default:
 		return "FetchFailed", 0, true
 	}
@@ -1888,9 +1899,8 @@ func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason
 // existence or key shape. #222 review blocker 3.
 var errSpaceTrackCredentialUnavailable = errors.New("Space-Track credentials unavailable or not authorized")
 
-// errSourceHostNotAllowed marks a fetch refused up front because the CelesTrak source host is
-// not in the operator's --ephemeris-allowed-source-hosts allow-list. Returned by fetcherForSource
-// BEFORE any dial, so a non-sanctioned source is never contacted.
+// errSourceHostNotAllowed is fetcherForSource refusing, before any dial, a CelesTrak host not in
+// --ephemeris-allowed-source-hosts. The GP HTTP client refuses redirects off it (cmd/main.go).
 var errSourceHostNotAllowed = errors.New("ephemeris source host is not in the operator allow-list")
 
 // Supported spec.source.type values.

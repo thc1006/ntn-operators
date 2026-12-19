@@ -119,6 +119,8 @@ type safeClientOpts struct {
 	// setups that route fetches through an in-cluster mock Service.
 	// The default (empty) preserves the strict SSRF posture.
 	privateHostAllowlist EndpointAllowlist
+	// redirectHostAllowlist, if non-empty, holds the only hosts a redirect may go to.
+	redirectHostAllowlist EndpointAllowlist
 }
 
 // Option configures NewSafeHTTPClient behaviour.
@@ -143,6 +145,15 @@ type Option func(*safeClientOpts)
 func WithPrivateHostAllowlist(allow EndpointAllowlist) Option {
 	return func(o *safeClientOpts) {
 		o.privateHostAllowlist = allow
+	}
+}
+
+// WithRedirectHostAllowlist refuses a redirect to a hostname outside allow,
+// so a listed source cannot hand the request to an unlisted host. An empty
+// list adds no restriction.
+func WithRedirectHostAllowlist(allow EndpointAllowlist) Option {
+	return func(o *safeClientOpts) {
+		o.redirectHostAllowlist = allow
 	}
 }
 
@@ -248,6 +259,11 @@ func NewSafeHTTPClient(timeout time.Duration, opts ...Option) *http.Client {
 				return fmt.Errorf("refusing https->http downgrade redirect to %s", req.URL.Redacted())
 			}
 			host := req.URL.Hostname()
+			// Before the private-host exemption, which says only that a host may be dialed.
+			if len(cfg.redirectHostAllowlist.hosts) > 0 && !cfg.redirectHostAllowlist.ContainsHost(host) {
+				log.V(1).Info("blocked redirect to a host outside the allow-list", "host", host)
+				return fmt.Errorf("%w: redirect to host %q", ErrEndpointNotAllowed, host)
+			}
 			if cfg.privateHostAllowlist.ContainsHost(host) {
 				log.V(2).Info("redirect target in private-host allowlist", "host", host)
 				return nil
