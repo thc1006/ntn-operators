@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrEndpointNotAllowed is returned by EndpointAllowlist.Check when a URL
@@ -62,7 +63,8 @@ type EndpointAllowlist struct {
 // Hostname against it — the NTNSlice will be rejected with
 // EndpointNotAllowed until the flag is fixed. Admins should provide
 // bare hostnames only; if multiple forms are needed (short name vs
-// FQDN), list each one explicitly.
+// FQDN), list each one explicitly. A non-ASCII host never matches, so
+// list an internationalized name in its xn-- form.
 func ParseEndpointAllowlist(csv string) EndpointAllowlist {
 	if csv == "" {
 		return EndpointAllowlist{}
@@ -94,10 +96,22 @@ func (a EndpointAllowlist) Empty() bool { return len(a.hosts) == 0 }
 // or "permit nothing" (the dialer semantic: empty list = no private
 // hosts are whitelisted, default SSRF rule applies).
 func (a EndpointAllowlist) ContainsHost(host string) bool {
-	if len(a.hosts) == 0 {
+	if len(a.hosts) == 0 || !isASCII(host) {
 		return false
 	}
 	return slices.Contains(a.hosts, strings.ToLower(host))
+}
+
+// isASCII guards the lowercase match: strings.ToLower turns U+0130 into "i", so
+// "mİrror.internal" would match "mirror.internal", but net/http dials its punycode
+// form, xn--mirror-qyd.internal.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // Check validates raw and returns nil if the URL is acceptable, or an
@@ -124,6 +138,9 @@ func (a EndpointAllowlist) Check(raw string) error {
 	}
 	if len(a.hosts) == 0 {
 		return nil
+	}
+	if !isASCII(u.Hostname()) {
+		return fmt.Errorf("%w: host %+q is not ASCII; use its xn-- form", ErrEndpointNotAllowed, u.Hostname())
 	}
 	if slices.Contains(a.hosts, host) {
 		return nil
