@@ -240,7 +240,7 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 # kpt binary path — prefer PATH. `make nephio-install-tools` installs into
 # $(go env GOPATH)/bin; ensure that directory is on your PATH.
 KPT ?= kpt
-KPT_VERSION ?= v1.0.0-beta.65
+KPT_VERSION ?= cli/v1.1.1
 NEPHIO_PKGS := nephio/packages/ntn-operators-crds nephio/packages/ntn-workloads-sample
 # kpt accepts only docker, podman and nerdctl here; any other CONTAINER_TOOL, such as "sudo docker", means docker.
 KRM_FN_RUNTIME ?= $(or $(firstword $(filter podman nerdctl,$(notdir $(CONTAINER_TOOL)))),docker)
@@ -420,7 +420,7 @@ HELM_CHART_DIR ?= dist/chart
 ## Additional arguments to pass to helm commands
 HELM_EXTRA_ARGS ?=
 
-HELM_VERSION ?= v3.21.2
+HELM_VERSION ?= v3.22.2
 .PHONY: install-helm
 install-helm: $(LOCALBIN) ## Install Helm (pinned version).
 	@{ command -v "$(HELM)" > /dev/null 2>&1 && "$(HELM)" version --short 2>/dev/null | grep -q "$(HELM_VERSION)"; } || { \

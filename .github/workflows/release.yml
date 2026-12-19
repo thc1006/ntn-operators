@@ -163,7 +163,7 @@ jobs:
           # published signature/attestation format vs v0.4.0 and the anonymous
           # `cosign verify` chain we advertise. Staying on v2.x keeps the release
           # format-consistent. The deliberate v3 migration is tracked in #148.
-          cosign-release: 'v2.6.3'
+          cosign-release: 'v2.6.6'
 
       - name: Install syft
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
@@ -218,7 +218,7 @@ jobs:
 
       - name: Install Helm
         env:
-          HELM_VERSION: v3.21.2
+          HELM_VERSION: v3.22.2
         run: |
           set -euo pipefail
           TMPDIR="$(mktemp -d)"
