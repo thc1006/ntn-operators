@@ -250,6 +250,12 @@ func NewSafeHTTPClient(timeout time.Duration, opts ...Option) *http.Client {
 			if len(via) >= 3 {
 				return fmt.Errorf("too many redirects")
 			}
+			host := req.URL.Hostname()
+			// First: an off-list host is refused even if private-listed, and reports the allow-list.
+			if !cfg.redirectHostAllowlist.Empty() && !cfg.redirectHostAllowlist.ContainsHost(host) {
+				log.V(1).Info("blocked redirect to a host outside the allow-list", "host", host)
+				return fmt.Errorf("%w: redirect to host %q", ErrEndpointNotAllowed, host)
+			}
 			// Refuse an https->http downgrade: if the ORIGINAL request was https, never
 			// follow a redirect down to cleartext http, even to a public host. Space-Track
 			// carries a session cookie that a downgrade would leak in the clear; and a
@@ -257,12 +263,6 @@ func NewSafeHTTPClient(timeout time.Duration, opts ...Option) *http.Client {
 			if len(via) > 0 && via[0].URL != nil && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
 				log.V(1).Info("blocked https->http downgrade redirect", "to", req.URL.Redacted())
 				return fmt.Errorf("refusing https->http downgrade redirect to %s", req.URL.Redacted())
-			}
-			host := req.URL.Hostname()
-			// Before the private-host exemption, which says only that a host may be dialed.
-			if len(cfg.redirectHostAllowlist.hosts) > 0 && !cfg.redirectHostAllowlist.ContainsHost(host) {
-				log.V(1).Info("blocked redirect to a host outside the allow-list", "host", host)
-				return fmt.Errorf("%w: redirect to host %q", ErrEndpointNotAllowed, host)
 			}
 			if cfg.privateHostAllowlist.ContainsHost(host) {
 				log.V(2).Info("redirect target in private-host allowlist", "host", host)

@@ -322,8 +322,8 @@ func TestNewSafeHTTPClient_RedirectAllowlist(t *testing.T) {
 	})
 }
 
-// TestNewSafeHTTPClient_RedirectHostAllowlist checks that a redirect off the list is
-// refused even to a host the private-host exemption would let through.
+// TestNewSafeHTTPClient_RedirectHostAllowlist checks that a redirect off the list is refused,
+// and reported as such, even when the exemption or the downgrade check would decide first.
 func TestNewSafeHTTPClient_RedirectHostAllowlist(t *testing.T) {
 	client := NewSafeHTTPClient(5*time.Second,
 		WithPrivateHostAllowlist(ParseEndpointAllowlist("localhost,mirror.internal")),
@@ -336,6 +336,10 @@ func TestNewSafeHTTPClient_RedirectHostAllowlist(t *testing.T) {
 	req, _ = http.NewRequest("GET", "http://mirror.internal/gp", nil)
 	if err := client.CheckRedirect(req, []*http.Request{{}}); !errors.Is(err, ErrEndpointNotAllowed) {
 		t.Fatalf("redirect off the list: got %v, want ErrEndpointNotAllowed", err)
+	}
+	from, _ := http.NewRequest("GET", "https://localhost/gp", nil)
+	if err := client.CheckRedirect(req, []*http.Request{from}); !errors.Is(err, ErrEndpointNotAllowed) {
+		t.Fatalf("https->http redirect off the list: got %v, want ErrEndpointNotAllowed", err)
 	}
 }
 
