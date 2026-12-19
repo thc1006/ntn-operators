@@ -1,6 +1,6 @@
 module github.com/thc1006/ntn-operators
 
-go 1.26.5
+go 1.27.5
 
 require (
 	github.com/akhenakh/sgp4 v1.0.7
