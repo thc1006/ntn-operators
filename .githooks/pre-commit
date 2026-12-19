@@ -20,7 +20,10 @@ go test -short -count=1 ./... || exit 1
 
 echo "==> pre-commit: golangci-lint"
 if [ -x ./bin/golangci-lint ]; then
-  ./bin/golangci-lint run || exit 1
+  # make lint runs the custom build that has the logcheck plugin. Git's GIT_* variables would
+  # point the go build in golangci-lint's own clone at this repository's index.
+  for v in $(compgen -e GIT_); do unset "$v"; done
+  make --no-print-directory lint || exit 1
 elif command -v golangci-lint > /dev/null 2>&1; then
   golangci-lint run || exit 1
 else
