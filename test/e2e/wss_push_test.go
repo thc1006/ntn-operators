@@ -394,7 +394,7 @@ spec:
     spec:
       containers:
         - name: nginx
-          image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+          image: nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
           ports: [{containerPort: 80, name: http}]
           # Ready means the fixture is actually servable, not merely that nginx started.
           readinessProbe:
@@ -467,7 +467,7 @@ spec:
     spec:
       containers:
         - name: gnb
-          image: golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191
+          image: golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
           command: ["go","run","/src/main.go"]
           env:
             - {name: GOCACHE, value: /tmp/gocache}
@@ -487,7 +487,7 @@ spec:
           # The SAME sample config with the two client-verification lines dropped: TLS + bearer,
           # no client certificate. Without it, mode "tls" is only ever exercised as the negative
           # half of an mTLS test, so the whole TLS-plus-bearer path could break unnoticed.
-          image: nginx:1.29-alpine
+          image: nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
           ports: [{containerPort: %[6]d, name: tls}]
           readinessProbe:
             tcpSocket: {port: %[6]d}
@@ -496,7 +496,7 @@ spec:
             - {name: conf-tls, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf}
             - {name: certs,    mountPath: /certs, readOnly: true}
         - name: proxy
-          image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+          image: nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
           ports: [{containerPort: 8443, name: wss}]
           readinessProbe:
             tcpSocket: {port: 8443}
