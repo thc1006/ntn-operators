@@ -24,10 +24,9 @@ if [ -x ./bin/golangci-lint ]; then
   # point the go build in golangci-lint's own clone at this repository's index.
   for v in $(compgen -e GIT_); do unset "$v"; done
   make --no-print-directory lint || exit 1
-elif command -v golangci-lint > /dev/null 2>&1; then
-  golangci-lint run || exit 1
 else
-  echo "WARNING: golangci-lint not found, skipping lint"
+  # Not golangci-lint from PATH: it lacks the logcheck plugin that .golangci.yml loads.
+  echo "WARNING: bin/golangci-lint not found, skipping lint (make lint installs it)"
 fi
 
 echo "==> pre-commit: all checks passed"
