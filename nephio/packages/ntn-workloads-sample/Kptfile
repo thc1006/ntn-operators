@@ -17,17 +17,15 @@ info:
     'ntn-operators-crds' — install that first. Nephio R6 compatible.
 pipeline:
   mutators:
-    # set-namespace v0.4.5 (OCI image index, multi-arch — amd64 + arm64).
-    # Bumped from v0.4.1 in #118; v0.4.x is now distributed as a manifest
-    # list. Digest cross-verified 2026-05-01 via `docker buildx imagetools
-    # inspect` and the GHCR /v2 manifest API (Docker-Content-Digest header).
-    - image: ghcr.io/kptdev/krm-functions-catalog/set-namespace@sha256:2f596c0b4c703a1649a80e0921ded857e507a3aeac497835b75f18937fbb120a
+    # set-namespace v0.4.8, an OCI image index (linux/amd64 + linux/arm64).
+    # Digest checked 2026-12-18 with `crane digest` and the GHCR /v2 manifest
+    # API (Docker-Content-Digest header).
+    - image: ghcr.io/kptdev/krm-functions-catalog/set-namespace@sha256:3b6874a3f1807a815f68f86f41190bb31a68c8ad6d6f313d037b33722dfd09d5
       configMap:
         namespace: ntn-system
-    # set-labels v0.2.4 (OCI image index, multi-arch — kpt fn render
-    # resolves to linux/amd64 or linux/arm64 at runtime). Bumped from
-    # v0.2.1 in #118. Digest cross-verified 2026-05-01 (same SOP).
-    - image: ghcr.io/kptdev/krm-functions-catalog/set-labels@sha256:e68caa56d3e7857ae28892a49051daa7393aa13e7806bf67e5c5ab3488540208
+    # set-labels v0.2.7, also an index; kpt fn render picks the host's
+    # platform. Digest checked the same way on 2026-12-18.
+    - image: ghcr.io/kptdev/krm-functions-catalog/set-labels@sha256:e0341b00a40e5bed148023cc38d23a49d96f7903f17b56363615c22cf10dd8ab
       configMap:
         app.kubernetes.io/managed-by: ntn-operators
         workload: ntn-sample

@@ -18,8 +18,8 @@ Install the sibling [`ntn-operators-crds`](../ntn-operators-crds) package first;
 
 The `Kptfile` declares a two-step mutator chain that runs on `kpt fn render`:
 
-1. **`set-namespace`** (`ghcr.io/kptdev/krm-functions-catalog/set-namespace:v0.4.1`) — rewrites every CR's `metadata.namespace` to the configured value (default: `ntn-system`).
-2. **`set-labels`** (`ghcr.io/kptdev/krm-functions-catalog/set-labels:v0.2.1`) — stamps common labels on every CR:
+1. **`set-namespace`** (`ghcr.io/kptdev/krm-functions-catalog/set-namespace:v0.4.8`) — rewrites every CR's `metadata.namespace` to the configured value (default: `ntn-system`).
+2. **`set-labels`** (`ghcr.io/kptdev/krm-functions-catalog/set-labels:v0.2.7`) — stamps common labels on every CR:
    - `workload: ntn-sample`
    - `app.kubernetes.io/managed-by: ntn-operators`
 
