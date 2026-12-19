@@ -270,8 +270,7 @@ func (r *GroundStationLifecycleReconciler) reconcileHealth(
 
 	if nodeErr != nil {
 		reason := "APIError"
-		var ambErr *ambiguousNodeError
-		if errors.As(nodeErr, &ambErr) {
+		if _, ok := errors.AsType[*ambiguousNodeError](nodeErr); ok {
 			reason = "AmbiguousNodeMapping"
 		}
 		meta.SetStatusCondition(&gs.Status.Conditions, metav1.Condition{
