@@ -246,22 +246,30 @@ NEPHIO_PKGS := nephio/packages/ntn-operators-crds nephio/packages/ntn-workloads-
 KRM_FN_RUNTIME ?= $(or $(firstword $(filter podman nerdctl,$(notdir $(CONTAINER_TOOL)))),docker)
 
 .PHONY: nephio-install-tools
-nephio-install-tools: ## Install kpt CLI (Linux/macOS amd64) into $(GOPATH)/bin.
+nephio-install-tools: ## Install kpt $(KPT_VERSION) (Linux/macOS) into $(GOPATH)/bin unless it is on PATH.
 	@set -e; \
 	BIN_DIR="$$(go env GOPATH 2>/dev/null)/bin"; \
 	[ -n "$${BIN_DIR}" ] || { echo "go env GOPATH failed; is Go installed?"; exit 1; }; \
 	mkdir -p "$${BIN_DIR}"; \
 	if command -v kpt >/dev/null 2>&1; then \
-	  echo "kpt already on PATH: $$(command -v kpt) ($$(kpt version 2>/dev/null | head -1))"; \
-	  exit 0; \
+	  HAVE="$$(kpt version 2>/dev/null | head -1)"; \
+	  if [ "$${HAVE}" = "Version: $(patsubst v%,%,$(notdir $(KPT_VERSION)))" ]; then \
+	    echo "kpt already on PATH: $$(command -v kpt) ($${HAVE})"; \
+	    exit 0; \
+	  fi; \
+	  echo "kpt on PATH is $$(command -v kpt) ($${HAVE}); installing $(KPT_VERSION)"; \
 	fi; \
-	OS=$$(uname -s | tr A-Z a-z); ARCH=amd64; \
+	OS=$$(uname -s | tr A-Z a-z); \
+	case "$$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; \
+	  *) echo "no kpt build for $$(uname -m)"; exit 1 ;; esac; \
 	URL="https://github.com/kptdev/kpt/releases/download/$(KPT_VERSION)/kpt_$${OS}_$${ARCH}"; \
 	echo "Downloading kpt $(KPT_VERSION) from $${URL}"; \
-	curl -sSL -o "$${BIN_DIR}/kpt" "$${URL}"; \
+	curl -fsSL -o "$${BIN_DIR}/kpt.download" "$${URL}"; \
+	mv "$${BIN_DIR}/kpt.download" "$${BIN_DIR}/kpt"; \
 	chmod +x "$${BIN_DIR}/kpt"; \
 	echo "Installed $${BIN_DIR}/kpt ($$("$${BIN_DIR}/kpt" version 2>/dev/null | head -1))"; \
-	echo "If 'kpt' is not on your PATH, run: export PATH=\"$${BIN_DIR}:\$$PATH\""
+	[ "$$(command -v kpt)" = "$${BIN_DIR}/kpt" ] || \
+	  echo "kpt on PATH is $$(command -v kpt || echo missing); run: export PATH=\"$${BIN_DIR}:\$$PATH\""
 
 .PHONY: nephio-sync
 nephio-sync: manifests ## Sync CRDs from config/crd/bases/ into the Nephio ntn-operators-crds package.
