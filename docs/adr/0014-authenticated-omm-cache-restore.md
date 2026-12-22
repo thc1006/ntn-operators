@@ -5,7 +5,7 @@ status: accepted
 date: 2026-12-22
 last_verified: 2026-12-22
 deciders: [thc1006]
-supersedes: ["ADR 0007 restore rule that trusts digest, fetch key and owner UID annotations"]
+supersedes: ["ADR 0007 restore rule that trusts digest, fetch key and owner UID annotations", "ADR 0007 legacy-name migration"]
 superseded_by: []
 implementation: []
 tracking:
@@ -79,17 +79,22 @@ data or bypass the source host allow-list.
   time before the digest, identity and payload checks. A missing MAC is counted
   as `refused_unsigned`, a wrong one as `refused_mac`.
 - Persist MUST skip the write only when the stored object verifies under the
-  current key and has the same payload digest, owner UID and fetch key, so an
-  unchanged payload does not rewrite the object on every fetch and a tampered
-  one is rewritten.
+  current key and has the cache label and the same payload digest, owner UID
+  and fetch key, so an unchanged payload does not rewrite the object on every
+  fetch, and an object with a changed signed field or a removed label is
+  rewritten.
 - Caches written before this decision carry no MAC and MUST NOT be restored.
   The pre-ADR-0007 legacy name is no longer read, since nothing there is
   signed. The first successful fetch rewrites the cache signed.
-- Without a key (Secret unreadable, flag empty, or namespace unknown) the
-  durable cache is off: persist counts `skipped_no_key` and restore does
-  nothing. A failed key read is retried at most once a minute.
+- An empty flag, or an unknown operator namespace, turns the durable cache
+  off at startup; this is ADR 0007's Disabled mode and is not counted. When
+  the key Secret cannot be read or created, persist counts `skipped_no_key`
+  and restore does nothing. A failed key read is retried at most once a
+  minute.
 - RBAC: a namespaced Role grants `create` on Secrets in the operator
-  namespace. The existing cluster-wide `get` on Secrets covers the read.
+  namespace. The existing cluster-wide `get` on Secrets covers the read. The
+  OLM bundle supports only AllNamespaces, and OLM grants its `permissions`
+  cluster-wide there, so under OLM the `create` is cluster-wide.
 - The key is loaded once per process. Replacing the Secret takes effect on
   restart, and caches signed under the old key are refused on cold reconciles
   until a fetch rewrites them.
@@ -125,15 +130,22 @@ forged writer.
   The cluster-wide `get` on Secrets means the operator itself can read it; no
   tenant gains anything new.
 - A forger can still delete or corrupt the object. That costs continuity and
-  is counted (`refused_mac`), but is never served.
+  is counted (`refused_mac`, or `refused_unsigned` if the MAC is removed), but
+  is never served.
+- A forger can write back an older object the operator signed for the same
+  CR, source and key. It verifies. Its fetched-at is the old one, so the ADR
+  0007 freshness gates still apply and it is never served as fresher than it
+  is. Preventing replay would need state outside the namespace and is not
+  done.
 - The Secret is created at runtime, so `helm uninstall` leaves it behind.
 
 ## Compatibility and migration
 
 Existing caches carry no MAC, so the first cold start after the upgrade has no
-durable cache until one fetch succeeds. Rolling back to a release without the
-check restores signed objects normally, since the older code ignores the extra
-annotation.
+durable cache until one fetch succeeds. A release without the check ignores
+the MAC annotation, so rolling back restores signed objects. That release
+rewrites the cache and leaves the old MAC in place, so upgrading again refuses
+those objects (`refused_mac`, alerted) until a fetch rewrites them.
 
 ## Observability
 
