@@ -278,7 +278,7 @@ var (
 	// deliberately best-effort — a failure must not fail live reconciliation (ADR-0007) — which
 	// is exactly why it needs a counter: without one, the cache can be failing to write for
 	// weeks and the first symptom is a restart that has nothing to propagate.
-	// result: success | failed | skipped_oversize | skipped_marshal.
+	// result: success | failed | skipped_oversize | skipped_marshal | skipped_no_key.
 	OMMCachePersistTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ntn_operators_omm_cache_persist_total",
@@ -289,9 +289,8 @@ var (
 
 	// OMMCacheRestoreTotal counts cold-start restores by outcome. A plain miss is NOT counted:
 	// every first-ever reconcile misses, so it would drown the refusals, which are the signal.
-	// result: hydrated | migrated | refused_digest | refused_identity | refused_parse.
-	// Sustained refused_identity on the legacy name is how a pre-ADR-0007 truncation collision
-	// shows itself.
+	// result: hydrated | refused_unsigned | refused_mac | refused_digest | refused_identity |
+	// refused_parse. refused_mac is an object the operator did not sign (ADR 0014).
 	OMMCacheRestoreTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ntn_operators_omm_cache_restore_total",

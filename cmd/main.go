@@ -23,6 +23,7 @@ import (
 	"flag"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -179,6 +181,11 @@ func main() {
 			"failoverPolicy.confirmationSamples counts separately. Prometheus stamps instant-query "+
 			"results with the query time, so set this to the scrape interval (Prometheus uses 1m "+
 			"when scrape_interval is unset). 0 counts every sample with a newer timestamp.")
+	var ommCacheKeySecret string
+	flag.StringVar(&ommCacheKeySecret, "omm-cache-key-secret", "ntn-operators-omm-cache-key",
+		"Secret in the operator namespace holding the HMAC key that authenticates the durable "+
+			"SatelliteEphemeris OMM cache (ADR 0014). The operator creates it with a random key "+
+			"when it does not exist. Empty disables the durable cache.")
 	var remoteControlAllowedHosts string
 	flag.StringVar(&remoteControlAllowedHosts, "remote-control-allowed-endpoint-hosts", "",
 		"Comma-separated list of hostnames any NTNCellConfig "+
@@ -285,6 +292,7 @@ func main() {
 		Fetcher:                 ephemeris.NewCelesTrakFetcher(gpHTTPClient),
 		SpaceTrackFetcher:       spaceTrackFetcher,
 		SourceHostAllowlist:     ephemerisSourceAllowlist,
+		OMMCacheKey:             ommCacheKeyLoader(mgr, ommCacheKeySecret),
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "SatelliteEphemeris")
@@ -413,4 +421,20 @@ func cacheSyncReadyCheck(ready *atomic.Bool) healthz.Checker {
 		}
 		return errors.New("informer caches not yet synced")
 	}
+}
+
+// ommCacheKeyLoader returns the durable OMM cache key source, or nil (cache disabled) when the
+// flag is empty or the operator namespace is unknown, as when running outside a cluster.
+func ommCacheKeyLoader(mgr ctrl.Manager, secret string) controller.OMMCacheKeyLoader {
+	if secret == "" {
+		setupLog.Info("durable OMM cache disabled: --omm-cache-key-secret is empty")
+		return nil
+	}
+	ns, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil || strings.TrimSpace(string(ns)) == "" {
+		setupLog.Info("durable OMM cache disabled: operator namespace unknown", "err", err)
+		return nil
+	}
+	return controller.NewSecretOMMCacheKey(mgr.GetAPIReader(), mgr.GetClient(),
+		client.ObjectKey{Namespace: strings.TrimSpace(string(ns)), Name: secret})
 }

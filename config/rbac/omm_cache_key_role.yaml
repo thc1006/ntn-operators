@@ -1,0 +1,15 @@
+# The operator creates the durable OMM cache HMAC key Secret in its own namespace (ADR 0014).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: ntn-operators
+    app.kubernetes.io/managed-by: kustomize
+  name: omm-cache-key-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
