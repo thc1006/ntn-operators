@@ -457,8 +457,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the count waits: a healthy or unknown sample still resets it, and a healthy one starts the
   switchback delay. A stale-cache replay of a healthy sample now also starts that delay, where it used
   to hold the state; with a zero recovery clock the engine used to switch back at once. With N
-  `confirmationSamples`, failover can now take N-1 times the larger of the reconcile interval and this
-  flag.
+  `confirmationSamples`, failover can now take N-1 times this flag rounded up to whole reconcile
+  intervals (at least one), so 60s with a 30s requeue instead of 30s per count when the flag is 31s.
 
 - **Two `SatelliteEphemeris` objects with long names no longer contend for one durable OMM cache
   ConfigMap.** The cache name was `<cr-name>-omm-cache` with the name truncated to fit the 253-char

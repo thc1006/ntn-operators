@@ -228,8 +228,8 @@ type FailoverPolicy struct {
 	// windowed, probe results). It absorbs a single-sample blip so one noisy
 	// reading does not trip a switch. 1 (the default when unset) preserves the
 	// prior immediate-failover behavior; a value of N delays failover by up to
-	// N-1 times the larger of the reconcile interval and the operator's
-	// --ntnslice-min-observation-interval. The confirmation counter is kept in memory and
+	// N-1 times the operator's --ntnslice-min-observation-interval rounded up to
+	// whole reconcile intervals (at least one). The confirmation counter is kept in memory and
 	// resets on any healthy reliable sample; losing it on a controller restart or
 	// leader-election handoff only re-requires confirmation (a DELAY), never causes
 	// a spurious switch.
