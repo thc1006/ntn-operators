@@ -35,7 +35,7 @@ func RedactURLError(err error) error {
 	return &url.Error{Op: ue.Op, URL: schemeHost(ue.URL), Err: inner}
 }
 
-// schemeHost returns raw's scheme and host, or "" when raw has no host.
+// schemeHost returns raw's scheme and host only, or "" when raw does not parse.
 func schemeHost(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {

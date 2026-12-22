@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
-  `status.conditions`, Warning events and logs. Errors from the CelesTrak, Space-Track and Prometheus
-  clients now name only the scheme and host. The https to http downgrade refusal names only the host,
-  and a Location that does not parse is no longer quoted.
+  `status.conditions`, Warning events and logs. Request errors from the CelesTrak, Space-Track and
+  Prometheus clients now name only the scheme and host of the URL that failed. The https to http
+  downgrade refusal names only the host, and a Location that does not parse as a URL is no longer
+  quoted. A Location with a control byte still fails inside the transport, which quotes the header
+  line. HTTP status errors still name the configured source URL, which comes from the spec.
 
 - **New opt-in `--ephemeris-allowed-source-hosts` allow-list confines CelesTrak ephemeris fetches to
   admin-sanctioned hosts (#227).** A `SatelliteEphemeris` `spec.source.url` is set by the CR author, so
