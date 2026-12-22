@@ -91,10 +91,14 @@ data or bypass the source host allow-list.
   the key Secret cannot be read or created, persist counts `skipped_no_key`
   and restore does nothing. A failed key read is retried at most once a
   minute.
-- RBAC: a namespaced Role grants `create` on Secrets in the operator
-  namespace. The existing cluster-wide `get` on Secrets covers the read. The
-  OLM bundle supports only AllNamespaces, and OLM grants its `permissions`
-  cluster-wide there, so under OLM the `create` is cluster-wide.
+- RBAC: in the kustomize config and the Helm chart, a namespaced Role grants
+  `create` on Secrets in the operator namespace. The existing cluster-wide
+  `get` on Secrets covers the read. The OLM bundle MUST NOT grant `create`:
+  it supports only AllNamespaces, where OLM grants `permissions`
+  cluster-wide, and cluster-wide `create` with `get` would let the operator
+  mint a token Secret for any ServiceAccount and read it. Under OLM the
+  administrator creates the Secret; until then persist counts
+  `skipped_no_key`.
 - The key is loaded once per process. Replacing the Secret takes effect on
   restart, and caches signed under the old key are refused on cold reconciles
   until a fetch rewrites them.
@@ -129,6 +133,10 @@ forged writer.
   namespace boundary, which already protects the operator's own credentials.
   The cluster-wide `get` on Secrets means the operator itself can read it; no
   tenant gains anything new.
+- `create` with `get` on Secrets in the operator namespace lets the operator
+  mint a token Secret for a ServiceAccount in that namespace. Only the
+  operator's own accounts are expected there, so it gains no rights it does
+  not hold.
 - A forger can still delete or corrupt the object. That costs continuity and
   is counted (`refused_mac`, or `refused_unsigned` if the MAC is removed), but
   is never served.
@@ -141,18 +149,19 @@ forged writer.
 
 ## Compatibility and migration
 
-Existing caches carry no MAC, so the first cold start after the upgrade has no
-durable cache until one fetch succeeds. A release without the check ignores
-the MAC annotation, so rolling back restores signed objects. That release
-rewrites the cache and leaves the old MAC in place, so upgrading again refuses
-those objects (`refused_mac`, alerted) until a fetch rewrites them.
+No release wrote a durable cache: ADR 0007's cache landed on main after
+v0.7.0. Builds of main from before this decision wrote unsigned caches, so on
+those clusters the first cold start after the upgrade refuses them
+(`refused_unsigned`) and has no durable cache until one fetch succeeds. Such a
+build ignores the MAC annotation, so going back to it restores signed objects,
+but it rewrites the cache and leaves the old MAC, so upgrading again refuses
+those objects (`refused_mac`) until a fetch rewrites them.
 
 ## Observability
 
 - Restore results gain `refused_unsigned` and `refused_mac`.
-  `NTNOMMCacheRestoreRefused` alerts on `refused_mac`; `refused_unsigned` is
-  expected after the upgrade, on each cold reconcile until a fetch rewrites the
-  cache, and is left to the runbook query.
+  `NTNOMMCacheRestoreRefused` alerts on both: outside the main-build upgrade
+  above, either means someone other than the operator wrote the object.
 - Persist results gain `skipped_no_key`, which `NTNOMMCachePersistFailing`
   already covers.
 
@@ -176,8 +185,8 @@ those objects (`refused_mac`, alerted) until a fetch rewrites them.
 
 1. This ADR is accepted with the HMAC option.
 2. One PR for the restore check, the key Secret, the Role in the kustomize
-   config, chart and OLM bundle, and the alert and runbook. They ship together
-   because without the Role the cache would be off.
+   config and chart, and the alert and runbook. They ship together because
+   without the Role the cache would be off.
 
 ## References
 
