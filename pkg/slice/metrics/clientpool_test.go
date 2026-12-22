@@ -13,6 +13,8 @@ package metrics_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -143,5 +145,27 @@ func TestClientPool_ConcurrentGetIsSafe(t *testing.T) {
 		if c != first {
 			t.Error("concurrent Get returned different clients for same endpoint")
 		}
+	}
+}
+
+// TestClientPool_RefusedRedirectIsRedacted: the query error reaches the NTNSlice condition, so a
+// refused redirect must not carry the Location's password or query there.
+func TestClientPool_RefusedRedirectIsRedacted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://user:secret@10.1.2.3/api/v1/query?token=abc123")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	p := metrics.NewClientPool(metrics.WithSafeClient(netutil.ParseEndpointAllowlist("127.0.0.1")))
+	c, err := p.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	_, qerr := c.Query(context.Background(), "up", time.Unix(0, 0))
+	if !errors.Is(qerr, netutil.ErrPrivateIP) {
+		t.Fatalf("want the redirect to a private IP refused, got: %v", qerr)
+	}
+	if msg := qerr.Error(); strings.Contains(msg, "secret") || strings.Contains(msg, "token") {
+		t.Errorf("query error %q carries the redirect's password or query", msg)
 	}
 }

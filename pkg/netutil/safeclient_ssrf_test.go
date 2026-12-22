@@ -40,7 +40,7 @@ func TestNewSafeHTTPClient_ProxyDisabled(t *testing.T) {
 func TestNewSafeHTTPClient_BlocksHTTPSDowngradeRedirect(t *testing.T) {
 	client := NewSafeHTTPClient(5 * time.Second)
 	orig, _ := http.NewRequest(http.MethodGet, "https://celestrak.org/gp", nil)
-	req, _ := http.NewRequest(http.MethodGet, "http://celestrak.org/gp", nil)
+	req, _ := http.NewRequest(http.MethodGet, "http://user:secret@celestrak.org/gp?token=abc123", nil)
 	req = req.WithContext(context.Background())
 
 	err := client.CheckRedirect(req, []*http.Request{orig})
@@ -49,6 +49,9 @@ func TestNewSafeHTTPClient_BlocksHTTPSDowngradeRedirect(t *testing.T) {
 	}
 	if !containsStr(err.Error(), "downgrade") {
 		t.Errorf("expected a downgrade error, got: %v", err)
+	}
+	if containsStr(err.Error(), "user") || containsStr(err.Error(), "token") {
+		t.Errorf("downgrade error %q carries the redirect's userinfo or query", err)
 	}
 }
 

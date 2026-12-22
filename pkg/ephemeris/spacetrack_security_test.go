@@ -50,6 +50,33 @@ func TestSpaceTrackFetcher_403BodyNotReflected(t *testing.T) {
 	}
 }
 
+// TestSpaceTrackFetcher_RefusedRedirectIsRedacted: the fetch error reaches the CR condition, so a
+// redirect refused for leaving the origin must not carry the Location's password or query there.
+func TestSpaceTrackFetcher_RefusedRedirectIsRedacted(t *testing.T) {
+	for _, redirected := range []string{"/ajaxauth/login", "/gp"} {
+		t.Run(redirected, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != redirected {
+					w.WriteHeader(http.StatusOK) // login succeeds
+					return
+				}
+				w.Header().Set("Location", "https://user:secret@elsewhere.example/steal?token=abc123")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			}))
+			defer server.Close()
+
+			f := NewSpaceTrackFetcher(server.Client(), server.URL)
+			_, err := f.FetchWithCredentials(context.Background(), server.URL+"/gp", "user", "pass")
+			if !errors.Is(err, ErrBadResponse) {
+				t.Fatalf("want the cross-origin redirect refused, got: %v", err)
+			}
+			if msg := err.Error(); strings.Contains(msg, "secret") || strings.Contains(msg, "token") {
+				t.Errorf("fetch error %q carries the redirect's password or query", msg)
+			}
+		})
+	}
+}
+
 // TestSpaceTrackFetcher_RejectsForeignOrigin pins #222 review blocker 1 (origin lock): the
 // authenticated session must not be sent to a scheme/host other than the configured trusted
 // base — the query URL is CR-controlled. Rejection happens BEFORE login. Mutation: remove the
