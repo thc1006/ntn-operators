@@ -61,7 +61,9 @@ The hash is at least 128 bits derived from namespace, name and UID. The result
 must fit the DNS/subdomain limit.
 
 A migration path checks the old truncated name once, validates UID/fetch key,
-then adopts or rewrites to the new name.
+then adopts or rewrites to the new name. [ADR 0014](0014-authenticated-omm-cache-restore.md)
+ends this path: objects under the old name are not signed, so they are no
+longer read.
 
 ### Payload
 
@@ -108,7 +110,7 @@ The original fetch time is preserved. Restore cannot make old data fresh.
 
 These checks do not show that the operator wrote the object: anyone who can
 read the CR can compute them (#410). [ADR 0014](0014-authenticated-omm-cache-restore.md)
-(proposed) replaces this rule.
+replaces this rule: restore also requires the operator's HMAC.
 
 ### API access
 

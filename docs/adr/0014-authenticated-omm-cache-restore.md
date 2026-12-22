@@ -1,7 +1,7 @@
 ---
 adr: 14
 title: Authenticate the durable OMM cache before restore
-status: proposed
+status: accepted
 date: 2026-12-22
 last_verified: 2026-12-22
 deciders: [thc1006]
@@ -21,10 +21,11 @@ by anyone else who can write ConfigMaps in the CR's namespace. ADR 0007's
 restore checks do not do that: every value they compare can be computed from
 the CR.
 
-Two options are open. Option A keeps the cache next to the CR and adds an
-HMAC over the payload and all restore inputs, keyed by a Secret in the operator
-namespace. Option B moves the cache into the operator namespace, where tenants
-cannot write. This ADR recommends A. The owner picks one before implementation.
+The cache stays next to the CR. Each cache object carries an HMAC over the
+payload, every field restore uses, and the object's namespace and name, keyed
+by a Secret in the operator namespace. Restore refuses an object without a
+valid MAC. Moving the cache into the operator namespace was the other option
+and is rejected below.
 
 ## Context
 
@@ -59,48 +60,39 @@ data or bypass the source host allow-list.
 
 - A restored cache must have been written by this operator.
 - Keep cold-failover continuity (ADR 0007).
-- Keep garbage collection through the owner reference where possible.
+- Keep garbage collection through the owner reference.
 - No new cluster-wide read access to Secrets.
 - A missing or unusable key costs continuity, never correctness.
 
 ## Decision
 
-Pending: the owner chooses A or B. The rules common to both:
-
-- Restore MUST refuse an object the operator cannot authenticate, and report
-  the refusal reason (ADR 0007 observability).
-- Everything restore uses MUST be authenticated: payload, fetch key, fetched-at,
-  owner UID, count, schema version, ETag and Last-Modified.
-- Caches written before the change MUST NOT be restored. After upgrade, the
-  first successful fetch rewrites them.
-
-### Option A (recommended): HMAC with an operator-held key
-
-- The operator reads a key of at least 256 bits from a Secret in its own
-  namespace. The chart creates it; if it is absent, the operator generates it
-  once and creates it.
-- On persist, the operator writes `omm-mac`: HMAC-SHA256 over a canonical
-  encoding of the payload and the annotations listed above, plus the object's
-  namespace and name.
-- On restore, the operator recomputes the MAC and compares it in constant time.
-  A missing annotation or a mismatch refuses the restore.
-- RBAC: a namespaced Role for `get` (and `create`, if the operator generates
-  the key) on that one Secret. No change to tenant namespaces.
-- Key rotation replaces the Secret; caches under the old key are refused until
-  their next successful fetch. Supporting a previous key for one rotation MAY
-  be added later.
-
-### Option B: cache in the operator namespace
-
-- Cache objects live in the operator namespace, named from the CR's namespace,
-  name and UID (the existing hash already includes the namespace).
-- A cross-namespace owner reference is not allowed, so deletion needs a
-  finalizer on `SatelliteEphemeris` or a sweep that removes caches whose CR UID
-  no longer exists.
-- RBAC: ConfigMap write moves to a namespaced Role in the operator namespace.
-  The ClusterRole keeps the ConfigMap verbs other controllers need (#357).
-- Every tenant's element sets share one namespace, which matters for the
-  Secret mode in ADR 0007 when it is built.
+- The key MUST be at least 256 bits and live in a Secret in the operator
+  namespace, named by `--omm-cache-key-secret` (default
+  `ntn-operators-omm-cache-key`). When the Secret does not exist, the operator
+  creates it with a random key. When two replicas race, the one whose create
+  fails reads the winner's key.
+- On persist, the operator MUST write `ntn.operators.dev/omm-mac`: HMAC-SHA256
+  over a length-prefixed encoding of a version tag, the object's namespace and
+  name, the payload, and the fetch key, fetched-at, digest, owner UID, count,
+  ETag and Last-Modified annotations.
+- On restore, the operator MUST recompute the MAC and compare it in constant
+  time before the digest, identity and payload checks. A missing MAC is counted
+  as `refused_unsigned`, a wrong one as `refused_mac`.
+- Persist MUST skip the write only when the stored object verifies under the
+  current key and has the same payload digest, owner UID and fetch key, so an
+  unchanged payload does not rewrite the object on every fetch and a tampered
+  one is rewritten.
+- Caches written before this decision carry no MAC and MUST NOT be restored.
+  The pre-ADR-0007 legacy name is no longer read, since nothing there is
+  signed. The first successful fetch rewrites the cache signed.
+- Without a key (Secret unreadable, flag empty, or namespace unknown) the
+  durable cache is off: persist counts `skipped_no_key` and restore does
+  nothing. A failed key read is retried at most once a minute.
+- RBAC: a namespaced Role grants `create` on Secrets in the operator
+  namespace. The existing cluster-wide `get` on Secrets covers the read.
+- The key is loaded once per process. Replacing the Secret takes effect on
+  restart, and caches signed under the old key are refused on cold reconciles
+  until a fetch rewrites them.
 
 ## Invariants
 
@@ -112,54 +104,68 @@ Pending: the owner chooses A or B. The rules common to both:
 
 ## Alternatives
 
+**Cache in the operator namespace.** Rejected. A cross-namespace owner
+reference is not allowed, so deletion would need a finalizer on
+`SatelliteEphemeris` (a stuck one blocks CR deletion) or a periodic sweep, and
+every tenant's element sets would share one namespace, which matters for ADR
+0007's Secret mode.
+
 **Check the owner reference.** Rejected. Whoever creates the ConfigMap sets
 `ownerReferences`; the CR's UID is readable by anyone who can read the CR.
 
 **Make the cache immutable.** Rejected. An attacker creates the object first.
 
-**Digest of payload only (current).** Rejected; it detects corruption, not a
+**Digest of payload only (previous).** Rejected; it detects corruption, not a
 forged writer.
 
 ## Failure modes and security
 
-- A: anyone who can read the key Secret can forge caches. That is the operator
-  namespace boundary, the same one that protects the operator's own
-  credentials.
-- A: a forger can still delete or corrupt the object, which costs continuity
-  but is detected.
-- B: a finalizer stuck on a missing operator blocks CR deletion; the sweep
-  variant leaves orphans until the next sweep.
+- Anyone who can read the key Secret can forge caches. That is the operator
+  namespace boundary, which already protects the operator's own credentials.
+  The cluster-wide `get` on Secrets means the operator itself can read it; no
+  tenant gains anything new.
+- A forger can still delete or corrupt the object. That costs continuity and
+  is counted (`refused_mac`), but is never served.
+- The Secret is created at runtime, so `helm uninstall` leaves it behind.
 
 ## Compatibility and migration
 
-Existing caches carry no MAC (A) or sit in tenant namespaces (B), so the first
-cold start after upgrade has no durable cache until one fetch succeeds. B
-leaves old objects in tenant namespaces; they are garbage-collected with their
-CR. Rollback to a release without the check accepts the new objects (A) or
-ignores them (B).
+Existing caches carry no MAC, so the first cold start after the upgrade has no
+durable cache until one fetch succeeds. Rolling back to a release without the
+check restores signed objects normally, since the older code ignores the extra
+annotation.
 
 ## Observability
 
-- Restore refusal reasons gain `unauthenticated` (A) or none (B).
-- A: a log line and metric when the key Secret is missing or unreadable.
+- Restore results gain `refused_unsigned` and `refused_mac`.
+  `NTNOMMCacheRestoreRefused` alerts on `refused_mac`; `refused_unsigned` is
+  expected after the upgrade, on each cold reconcile until a fetch rewrites the
+  cache, and is left to the runbook query.
+- Persist results gain `skipped_no_key`, which `NTNOMMCachePersistFailing`
+  already covers.
 
 ## Test plan
 
-- The #410 forged-ConfigMap test is refused (both options).
-- A: changing any one authenticated field (payload, each annotation, name)
-  refuses the restore; a MAC under a different key is refused; removing the
-  check makes at least one test fail.
-- A: missing key Secret: the operator generates it, or runs without the
-  durable cache and reports it.
-- B: a ConfigMap in the tenant namespace is never read; deleting the CR
-  removes the cache.
+- The #410 forged ConfigMap is refused (`refused_unsigned`).
+- Changing any one signed field (payload, each annotation) after signing, a MAC
+  under another key, and a non-hex MAC are refused (`refused_mac`); a copy
+  under another name or namespace does not verify; the signed object restores.
+- Removing any check, or any field from the MAC, fails at least one test.
+- The key Secret is created when missing, reused by a second loader, taken
+  from the winner of a create race, rejected when shorter than 32 bytes, and a
+  failed read is not repeated within a minute.
+- An unsigned object with an unchanged payload is rewritten signed; a signed
+  one is not rewritten when the same payload is fetched later; an object
+  edited after signing is rewritten.
+- Moving bytes between two signed fields changes the MAC.
 - HA outage failover E2E still keeps continuity across a leader change.
 
 ## Rollout
 
-1. Owner chooses A or B; this ADR becomes accepted with that option.
-2. One PR for the restore check and persist change, with tests.
-3. One PR for chart, RBAC and the bundle and Nephio copies.
+1. This ADR is accepted with the HMAC option.
+2. One PR for the restore check, the key Secret, the Role in the kustomize
+   config, chart and OLM bundle, and the alert and runbook. They ship together
+   because without the Role the cache would be off.
 
 ## References
 
