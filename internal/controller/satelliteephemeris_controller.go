@@ -78,6 +78,8 @@ type SatelliteEphemerisReconciler struct {
 	SpaceTrackFetcher       *ephemeris.SpaceTrackFetcher // SpaceTrack fetcher (nil = disabled)
 
 	SourceHostAllowlist netutil.EndpointAllowlist // CelesTrak source hosts (#227); empty permits all
+	// OMMCacheKey authenticates the durable OMM cache (ADR 0014); nil disables that cache.
+	OMMCacheKey OMMCacheKeyLoader
 
 	// Now returns the current time; nil defaults to time.Now(). Injected in tests to make two
 	// clock-dependent behaviours deterministic: the propagation epoch (sampled at PROPAGATION time,

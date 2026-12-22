@@ -61,7 +61,7 @@ func TestOMMCache_PersistsAndClearsValidators(t *testing.T) {
 	ctx := context.Background()
 	eph := newOMMCacheEph("eph-val", "uid-val")
 	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
-	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50)}
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50), OMMCacheKey: testOMMKey}
 	fetchKey := fetchInputKey(eph.Spec)
 	cmKey := types.NamespacedName{Namespace: eph.Namespace, Name: ommCacheConfigMapName(eph)}
 
@@ -111,12 +111,12 @@ func TestOMMCache_RestoreSeedsFetcherValidators(t *testing.T) {
 	withVal := ommResultAt(time.Date(2026, 7, 31, 8, 0, 0, 0, time.UTC))
 	withVal.ETag = `"seed-etag"`
 	withVal.LastModified = "Fri, 31 Jul 2026 08:00:00 GMT"
-	(&SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50)}).
+	(&SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50), OMMCacheKey: testOMMKey}).
 		persistOMMCache(ctx, eph, withVal, fetchKey)
 
 	// Cold reconciler with a seed-recording fetcher; restore must call SeedConditionalCache.
 	seedFetcher := &seedRecordingFetcher{}
-	rCold := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50), Fetcher: seedFetcher}
+	rCold := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(50), Fetcher: seedFetcher, OMMCacheKey: testOMMKey}
 	if !rCold.restoreOMMCache(ctx, ctrl.Request{NamespacedName: key}, eph, fetchKey) {
 		t.Fatal("restore did not hydrate")
 	}
@@ -152,7 +152,7 @@ func TestReconcile_ColdStart304ReservesRestoredOMMs(t *testing.T) {
 	warm := ommResultAt(t0)
 	warm.ETag = `"warm-etag"`
 	rWarm := &SatelliteEphemerisReconciler{
-		Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(200),
+		Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(200), OMMCacheKey: testOMMKey,
 		Fetcher: &mockGPFetcher{result: warm}, Now: func() time.Time { return clock },
 	}
 	if _, err := rWarm.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
@@ -163,7 +163,7 @@ func TestReconcile_ColdStart304ReservesRestoredOMMs(t *testing.T) {
 	// with an EMPTY body (its url-keyed body cache was lost on restart).
 	coldFetcher := &seedRecordingFetcher{result: ephemeris.GPFetchResult{NotModified: true}}
 	rCold := &SatelliteEphemerisReconciler{
-		Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(200),
+		Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(200), OMMCacheKey: testOMMKey,
 		Fetcher: coldFetcher, Now: func() time.Time { return clock },
 	}
 

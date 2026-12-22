@@ -480,7 +480,7 @@ kubectl logs -l control-plane=controller-manager -n ntn-operators-system --tail=
 ```
 
 ```promql
-# Which outcome?  failed | skipped_oversize | skipped_marshal
+# Which outcome?  failed | skipped_oversize | skipped_marshal | skipped_no_key
 sum by (namespace, ephemeris, result) (increase(ntn_operators_omm_cache_persist_total{result!="success"}[30m]))
 ```
 
@@ -495,6 +495,14 @@ sum by (namespace, ephemeris, result) (increase(ntn_operators_omm_cache_persist_
   actually propagated. The in-memory cache is unaffected; only restart continuity is.
 - `skipped_marshal` — a payload that will not serialize. Treat as a bug and capture
   the log line.
+- `skipped_no_key` — the operator could not read or create the HMAC key Secret
+  (`--omm-cache-key-secret`, default `ntn-operators-omm-cache-key`, in the operator
+  namespace; ADR 0014). Check the log line for the cause and the operator's RBAC:
+  `secrets` `get` and, in its own namespace, `create`. It retries once a minute. An
+  empty `--omm-cache-key-secret` turns the cache off without counting this. The OLM
+  bundle does not grant `create` (OLM would grant it cluster-wide), so under OLM create
+  the Secret yourself, with at least 32 bytes in `key`:
+  `kubectl -n <operator-namespace> create secret generic ntn-operators-omm-cache-key --from-literal=key="$(openssl rand -hex 32)"`.
 
 **Escalate** to the platform owner if `failed` persists across a controller restart.
 
@@ -502,7 +510,7 @@ sum by (namespace, ephemeris, result) (increase(ntn_operators_omm_cache_persist_
 
 ## NTNOMMCacheRestoreRefused
 
-**Fires when** `increase(ntn_operators_omm_cache_restore_total{result=~"refused_digest|refused_parse"}[1h]) > 0`.
+**Fires when** `increase(ntn_operators_omm_cache_restore_total{result=~"refused_unsigned|refused_mac|refused_digest|refused_parse"}[1h]) > 0`.
 Labels: `namespace`, `ephemeris`, `result`.
 
 **`refused_identity` is deliberately excluded.** Restore runs on *every* reconcile while
@@ -514,10 +522,15 @@ upstream outage this feature exists for, that is a lot of reconciles. An alert o
 would fire hardest precisely when the operator is behaving correctly. Query it instead:
 
 ```promql
-# Sustained across many cold reconciles, under the LEGACY name, is the pre-ADR-0007
-# truncation collision. A burst right after a delete/recreate is expected.
+# A burst right after a delete/recreate or a spec.source edit is expected.
 sum by (namespace, ephemeris) (increase(ntn_operators_omm_cache_restore_total{result="refused_identity"}[6h]))
 ```
+
+**`refused_unsigned` is alerted.** No release wrote a durable cache without a MAC, so an
+unsigned object under the cache's name was written by someone other than the operator,
+such as the forgery in #410. It is refused, not served. The one expected case is a cluster
+that ran a build of main from before ADR 0014: each cold CR refuses its old object until a
+fetch rewrites it signed.
 
 **Impact.** A persisted cache **was found and its payload rejected**, so the cold start
 proceeded without it. Something wrote an object that does not check out. A plain miss
@@ -526,6 +539,15 @@ is a real refusal.
 
 **Diagnose by `result`.**
 
+- `refused_mac` — the object does not carry the operator's HMAC (ADR 0014): someone
+  other than the operator wrote or changed it, or the key Secret was replaced. A
+  ConfigMap in a tenant namespace is writable by whoever has ConfigMap write there;
+  this refusal is what stops such an object from being served as ephemeris data.
+  Check the object's `managedFields` for the writer. Replacing the key Secret also
+  causes it, on every cold reconcile until a fetch rewrites the cache, so during an
+  upstream outage the alert keeps firing after a key change. Running a build of main
+  from before ADR 0014 and upgrading again causes it too: that build rewrites the cache
+  and leaves the old MAC.
 - `refused_digest` — the stored payload does not match its recorded SHA-256. Corrupt,
   truncated, or hand-edited. Never restored, by design.
 - `refused_parse` — the payload no longer validates as an OMM set (upstream schema
@@ -538,10 +560,8 @@ kubectl get cm -n <ns> -l ntn.operators.dev/omm-cache=true \
 ```
 
 **Mitigate.** Delete the offending ConfigMap and let the next fetch repersist — the
-payload is unusable either way, and nothing else reads it. For sustained
-`refused_identity` (not alerted, see above), check for two CRs sharing a long name
-prefix; after this release each gets a distinct hashed name, so the collision clears on
-the next persist.
+payload is unusable either way, and nothing else reads it. For `refused_mac`, find
+out who wrote it before deleting it.
 
 ---
 

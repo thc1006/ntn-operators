@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downgrade refusal names only the host, and a Location that does not parse as a URL is no longer
   quoted. A Location with a control byte still fails inside the transport, which quotes the header
   line. HTTP status errors still name the configured source URL, which comes from the spec.
+- **The durable OMM cache is restored only if the operator signed it (#410, ADR 0014).** Restore used
+  to check a label, a SHA-256 of the payload, and owner-UID and fetch-key annotations, all of which
+  anyone who can read the `SatelliteEphemeris` can compute. A user with ConfigMap write in the CR's
+  namespace could plant an element set that a cold-started operator served without contacting the
+  source, past `--ephemeris-allowed-source-hosts`, and with ETag and Last-Modified annotations that
+  could turn the next fetch into a 304. Each cache ConfigMap now carries `ntn.operators.dev/omm-mac`,
+  an HMAC-SHA256 over the payload, every annotation restore uses, and the object's namespace and name,
+  keyed by a Secret in the operator namespace (`--omm-cache-key-secret`, default
+  `ntn-operators-omm-cache-key`), which the operator creates with a random key if it is missing.
+  Restore refuses an object without a valid MAC and counts `refused_unsigned` or `refused_mac`; both
+  are added to `NTNOMMCacheRestoreRefused`.
 
 - **New opt-in `--ephemeris-allowed-source-hosts` allow-list confines CelesTrak ephemeris fetches to
   admin-sanctioned hosts (#227).** A `SatelliteEphemeris` `spec.source.url` is set by the CR author, so
@@ -108,8 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alerted: restore runs on every reconcile while the in-memory cache is cold, so a legitimate
   delete/recreate whose old cache object still exists increments it once per reconcile until the
   first successful fetch — an alert would fire hardest exactly when the operator is behaving
-  correctly. Sustained `refused_identity` under the legacy cache name is how the truncation
-  collision above surfaces on a cluster that has not yet repersisted; the runbook carries the query.
+  correctly.
 
 - **`NTNSlice.status.contactCandidate` records the constellation member behind the current
   `FailoverReady` evaluation** — NORAD ID, display name, ground station, AOS/LOS, source and
@@ -477,10 +487,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing in the status, events or logs to say so — an availability bug, not a cosmetic one. The
   name is now `<readable prefix>-<128-bit hash of namespace/name/UID>-omm-cache` (ADR-0007), which
   also means a delete/recreate lands on a different object instead of inheriting its predecessor's.
-  **Upgrades keep their cache**: a cold restore reads the pre-existing legacy name once, applies the
-  identical digest/UID/fetch-identity gates, and copies it forward to the hashed name immediately
-  rather than waiting for the next fetch (~2 h). The legacy object is never deleted — the controller
-  holds no `delete` verb — and is garbage-collected with its owner CR.
+  The legacy name, which only builds of main wrote, is not read (#410): nothing under it is signed, so
+  the first successful fetch writes the hashed name. The legacy object is never deleted (the controller holds no
+  `delete` verb) and is garbage-collected with its owner CR.
 
 - **Losing the ConfigMap create race is now classified instead of surfacing as a generic apply
   failure.** `ApplyCellConfig` reads the ConfigMap with the uncached reader and creates it when the
@@ -762,6 +771,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#220 C4).
 
 ### Upgrade notes
+
+- **The durable OMM cache needs a key Secret.** The operator keeps an HMAC key in a Secret in its own
+  namespace (`--omm-cache-key-secret`, default `ntn-operators-omm-cache-key`) and needs `create` on
+  Secrets there; the kustomize config and the Helm chart add that Role. The OLM bundle does not: the
+  CSV supports only AllNamespaces, where OLM grants `permissions` cluster-wide, and cluster-wide
+  `create` plus the existing `get` on Secrets would let the operator mint a token Secret for any
+  ServiceAccount. Under OLM, create the Secret yourself (the runbook has the command); until then
+  persist counts `skipped_no_key` and `NTNOMMCachePersistFailing` fires. The Secret is created at
+  runtime, so `helm uninstall` leaves it behind. Deleting it makes the operator create a new key on
+  its next start, and existing caches are refused (`refused_mac`, alerted) on cold reconciles until a
+  fetch rewrites them. An empty `--omm-cache-key-secret` turns the durable cache off. Clusters that
+  ran a build of main with the unsigned cache see `refused_unsigned` on cold reconciles after
+  upgrading until a fetch rewrites each cache. Install the operator in a namespace of its own: with
+  `create` and `get` on Secrets there, it can mint a token for any ServiceAccount in that namespace.
 
 - **`AntennaReady` flips from `True` to `Unknown`** (reason `NoAntennaProbe`). Nothing inside the
   operator consumes this condition — `Phase` is derived from Node readiness and resource pressure, not

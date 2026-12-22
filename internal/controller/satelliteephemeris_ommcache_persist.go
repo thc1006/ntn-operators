@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ const (
 	// post-restart fetch is a conditional GET (304), not a full re-download.
 	ommCacheAnnETag         = "ntn.operators.dev/omm-etag"
 	ommCacheAnnLastModified = "ntn.operators.dev/omm-last-modified"
+	ommCacheAnnMAC          = "ntn.operators.dev/omm-mac" // ommCacheMAC, ADR 0014
 
 	ommCacheConfigMapSuffix = "-omm-cache"
 	maxOMMCacheBytes        = 900 * 1024 // under the 1 MiB ConfigMap limit; larger sets skip persist
@@ -96,16 +98,6 @@ func ommCacheConfigMapName(eph *ntnv1alpha1.SatelliteEphemeris) string {
 	return prefix + "-" + h + ommCacheConfigMapSuffix
 }
 
-// legacyOMMCacheConfigMapName is the pre-ADR-0007 name: read on restore so an upgrade does not
-// throw away a cache that is still valid, never written. Nothing creates these any more, so the
-// only ones in existence predate the upgrade.
-func legacyOMMCacheConfigMapName(ephName string) string {
-	if len(ephName)+len(ommCacheConfigMapSuffix) > maxConfigMapNameLen {
-		ephName = ephName[:maxConfigMapNameLen-len(ommCacheConfigMapSuffix)]
-	}
-	return ephName + ommCacheConfigMapSuffix
-}
-
 // ommCachePayload is the tracked, capped set propagateStates would use (never the full GP
 // response). sgp4.OMM's CelesTrak JSON tags let it round-trip through sgp4.ParseOMMs on restore.
 func ommCachePayload(result ephemeris.GPFetchResult, eph *ntnv1alpha1.SatelliteEphemeris) []sgp4.OMM {
@@ -133,7 +125,13 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 ) {
 	log := logf.FromContext(ctx)
 	omms := ommCachePayload(result, eph)
-	if len(omms) == 0 {
+	if len(omms) == 0 || r.OMMCacheKey == nil { // nil: disabled at startup, not a failure
+		return
+	}
+	macKey, err := r.ommCacheKey(ctx)
+	if err != nil {
+		log.Info("omm-cache: no key; skipping restart-continuity persist", "err", err.Error())
+		metrics.OMMCachePersistTotal.WithLabelValues(eph.Namespace, eph.Name, "skipped_no_key").Inc()
 		return
 	}
 	data, err := json.Marshal(omms)
@@ -160,7 +158,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	switch {
 	case apierrors.IsNotFound(getErr):
 		cm = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
-		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified)
+		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
 		if err := controllerutil.SetControllerReference(eph, cm, r.Scheme); err != nil {
 			log.V(1).Info("omm-cache: owner ref failed; skipping persist", "err", err.Error())
 			return
@@ -175,10 +173,12 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 		log.V(1).Info("omm-cache: get failed; skipping persist", "err", getErr.Error())
 		metrics.OMMCachePersistTotal.WithLabelValues(eph.Namespace, eph.Name, "failed").Inc()
 	default:
-		if cm.Annotations[ommCacheAnnDigest] == digest && cm.Data[ommCacheDataKey] != "" {
-			return // unchanged
+		if ommCacheMACValid(macKey, cm) && cm.Labels[ommCacheLabelKey] == ommCacheLabelValue &&
+			cm.Annotations[ommCacheAnnDigest] == digest &&
+			cm.Annotations[ommCacheAnnUID] == string(eph.UID) && cm.Annotations[ommCacheAnnFetchKey] == fetchKey {
+			return // unchanged and intact; fetched-at stays at the first fetch of this payload
 		}
-		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified)
+		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
 		_ = controllerutil.SetControllerReference(eph, cm, r.Scheme) // adopt for GC if pre-existing
 		if err := r.Update(ctx, cm); err != nil {
 			log.V(1).Info("omm-cache: update failed; skipping persist", "err", err.Error())
@@ -189,7 +189,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	}
 }
 
-func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey, digest string, count int, data string, fetchedAt time.Time, etag, lastModified string) {
+func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey, digest string, count int, data string, fetchedAt time.Time, etag, lastModified string, macKey []byte) {
 	if cm.Labels == nil {
 		cm.Labels = map[string]string{}
 	}
@@ -207,6 +207,15 @@ func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fe
 	setOrClearAnn(cm.Annotations, ommCacheAnnETag, etag)
 	setOrClearAnn(cm.Annotations, ommCacheAnnLastModified, lastModified)
 	cm.Data = map[string]string{ommCacheDataKey: data}
+	cm.Annotations[ommCacheAnnMAC] = ommCacheMAC(macKey, cm)
+}
+
+// ommCacheKey returns the cache's HMAC key, or an error when there is none to use.
+func (r *SatelliteEphemerisReconciler) ommCacheKey(ctx context.Context) ([]byte, error) {
+	if r.OMMCacheKey == nil {
+		return nil, errors.New("no OMM cache key configured")
+	}
+	return r.OMMCacheKey.Load(ctx)
 }
 
 func setOrClearAnn(ann map[string]string, key, val string) {
@@ -218,39 +227,19 @@ func setOrClearAnn(ann map[string]string, key, val string) {
 }
 
 // restoreOMMCache hydrates the in-memory cache from the persisted ConfigMap when it is cold for
-// this key, returning true on hydration. It refuses unless the digest is intact and the source
-// identity (fetchKey) and owner UID match the live object, so a source edit or delete-recreate
-// never restores wrong/orphaned data. The entry keeps its ORIGINAL FetchedAt, so the normal
-// window/backoff/freshness gates still apply — restore removes the cold-start cliff, nothing more.
-// The ADR-0007 name is tried first, then the pre-ADR one, so an upgrade keeps its cache.
+// this key, returning true on hydration. It refuses unless the operator's MAC checks out
+// (ADR 0014), the digest is intact, and the source identity (fetchKey) and owner UID match the
+// live object, so a forged object, a source edit or a delete-recreate never restores data. The
+// entry keeps its ORIGINAL FetchedAt, so the normal window/backoff/freshness gates still apply:
+// restore removes the cold-start cliff, nothing more.
 func (r *SatelliteEphemerisReconciler) restoreOMMCache(
 	ctx context.Context, req ctrl.Request, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey string,
 ) bool {
 	if _, ok := r.cachedOMMResult(req.NamespacedName); ok {
 		return false // already warm
 	}
-	if r.hydrateFromCacheObject(ctx, req, eph, fetchKey, ommCacheConfigMapName(eph), false) {
-		return true
-	}
-	// Nothing usable under the ADR-0007 name. An upgraded operator still has a perfectly good
-	// cache under the old one, and discarding it would cost exactly the outage continuity this
-	// feature exists for.
-	//
-	// This costs a second uncached GET per reconcile that runs cold, which is deliberate: the
-	// window is process-start to the first successful fetch, and the only way to hold it open is
-	// for fetches to keep failing — by which point one ConfigMap GET is noise next to the failing
-	// HTTP fetch beside it. Caching "no legacy object here" would trade that for state to get
-	// wrong.
-	return r.hydrateFromCacheObject(ctx, req, eph, fetchKey, legacyOMMCacheConfigMapName(eph.Name), true)
-}
-
-// hydrateFromCacheObject validates one candidate ConfigMap and, if it passes every gate, loads it
-// into the in-memory cache. Same gates for both names — a legacy object gets no easier ride.
-func (r *SatelliteEphemerisReconciler) hydrateFromCacheObject(
-	ctx context.Context, req ctrl.Request, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey, name string, legacy bool,
-) bool {
 	log := logf.FromContext(ctx)
-	ns, ephName := eph.Namespace, eph.Name
+	ns, ephName, name := eph.Namespace, eph.Name, ommCacheConfigMapName(eph)
 	cm := &corev1.ConfigMap{}
 	if err := r.readerOrClient().Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, cm); err != nil {
 		return false // absent is the normal cold-start case, not a refusal
@@ -259,14 +248,29 @@ func (r *SatelliteEphemerisReconciler) hydrateFromCacheObject(
 	if cm.Labels[ommCacheLabelKey] != ommCacheLabelValue || data == "" {
 		return false
 	}
+	macKey, err := r.ommCacheKey(ctx)
+	if err != nil {
+		log.V(1).Info("omm-cache: no key; not restoring", "err", err.Error())
+		return false
+	}
+	switch {
+	case cm.Annotations[ommCacheAnnMAC] == "":
+		// Written before ADR 0014, or by hand. The next successful fetch rewrites it.
+		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_unsigned").Inc()
+		return false
+	case !ommCacheMACValid(macKey, cm):
+		log.Info("omm-cache: MAC mismatch; ignoring (written by someone else, or under another key)",
+			"configmap", name)
+		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_mac").Inc()
+		return false
+	}
 	if cm.Annotations[ommCacheAnnDigest] != ommDigest([]byte(data)) {
 		log.Info("omm-cache: digest mismatch; ignoring (corrupt or hand-edited)", "configmap", name)
 		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_digest").Inc()
 		return false
 	}
 	if cm.Annotations[ommCacheAnnUID] != string(eph.UID) || cm.Annotations[ommCacheAnnFetchKey] != fetchKey {
-		// Orphaned by delete-recreate, or a different source. Under the legacy name this is also
-		// how a truncation collision surfaces, so it is worth counting rather than dropping.
+		// Orphaned by delete-recreate, or a different source.
 		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_identity").Inc()
 		return false
 	}
@@ -297,58 +301,9 @@ func (r *SatelliteEphemerisReconciler) hydrateFromCacheObject(
 	if !fetchedAt.IsZero() {
 		metrics.OMMCacheRestoredAgeSeconds.WithLabelValues(ns, ephName).Set(time.Since(fetchedAt).Seconds())
 	}
-	result := "hydrated"
-	if legacy {
-		result = "migrated"
-		// Copy it forward now rather than waiting for the next fetch (~2 h), so a second restart
-		// in between is not back to a cold start. The legacy object is left alone: the controller
-		// holds no delete verb, and its owner reference garbage-collects it with the CR.
-		r.copyCacheForward(ctx, eph, cm)
-	}
-	metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, result).Inc()
-	log.Info("omm-cache: hydrated last-good OMMs after cold start",
-		"satellites", len(omms), "configmap", name, "migrated", legacy)
+	metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "hydrated").Inc()
+	log.Info("omm-cache: hydrated last-good OMMs after cold start", "satellites", len(omms), "configmap", name)
 	return true
-}
-
-// copyCacheForward writes a legacy-named cache object's contents under the ADR-0007 name.
-// Best-effort: failing here costs one fetch cycle, not correctness.
-func (r *SatelliteEphemerisReconciler) copyCacheForward(
-	ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, legacy *corev1.ConfigMap,
-) {
-	log := logf.FromContext(ctx)
-	// Copy the annotations this cache defines, not everything the old object happened to carry.
-	// The payload is already bounded at 900 KiB under a 1 MiB object limit, so cloning an
-	// arbitrarily large foreign annotation could push the create over the limit — and the failure
-	// would land in this swallowed best-effort path. Nothing else on a legacy object is meaningful
-	// here anyway.
-	ann := map[string]string{}
-	for _, k := range []string{ommCacheAnnFetchKey, ommCacheAnnFetchedAt, ommCacheAnnDigest,
-		ommCacheAnnUID, ommCacheAnnCount, ommCacheAnnETag, ommCacheAnnLastModified} {
-		if v, ok := legacy.Annotations[k]; ok {
-			ann[k] = v
-		}
-	}
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:   eph.Namespace,
-			Name:        ommCacheConfigMapName(eph),
-			Labels:      map[string]string{ommCacheLabelKey: ommCacheLabelValue},
-			Annotations: ann,
-		},
-		Data: map[string]string{ommCacheDataKey: legacy.Data[ommCacheDataKey]},
-	}
-	if err := controllerutil.SetControllerReference(eph, cm, r.Scheme); err != nil {
-		log.V(1).Info("omm-cache: owner ref failed; leaving the legacy object in place", "err", err.Error())
-		return
-	}
-	if err := r.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
-		log.V(1).Info("omm-cache: migrating to the hashed name failed; retrying on the next persist",
-			"err", err.Error())
-		return
-	}
-	log.Info("omm-cache: migrated to the collision-resistant name (ADR-0007)",
-		"from", legacy.Name, "to", cm.Name)
 }
 
 // conditionalCacheSeeder is implemented by a GPFetcher that can restore cache validators

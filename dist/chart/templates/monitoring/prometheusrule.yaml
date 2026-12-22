@@ -162,7 +162,7 @@ spec:
             severity: warning
           annotations:
             summary: "Durable OMM cache is not being written for {{`{{ $labels.namespace }}`}}/{{`{{ $labels.ephemeris }}`}}"
-            description: "No successful durable OMM cache write in 24h, and at least one failure ({{`{{ $labels.result }}`}}). Live propagation is unaffected, but a restart or leader failover has no last-good element set to fall back on. failed: the write itself is erroring (RBAC, quota, apiserver). skipped_oversize: the tracked set exceeds the ConfigMap bound — narrow spec.satellites.noradIDs. skipped_marshal: treat as a bug."
+            description: "No successful durable OMM cache write in 24h, and at least one failure ({{`{{ $labels.result }}`}}). Live propagation is unaffected, but a restart or leader failover has no last-good element set to fall back on. failed: the write itself is erroring (RBAC, quota, apiserver). skipped_oversize: the tracked set exceeds the ConfigMap bound — narrow spec.satellites.noradIDs. skipped_marshal: treat as a bug. skipped_no_key: the HMAC key Secret could not be read or created (RBAC on secrets in the operator namespace)."
         # A restore that is refused is worse than one that never happens: the object is there and
         # does not check out. Scoped to the CORRUPTION reasons on purpose — restore runs on every
         # reconcile while the in-memory cache is cold, so a legitimate delete/recreate whose old
@@ -170,11 +170,15 @@ spec:
         # successful fetch, and during the upstream outage this feature exists for that is a lot of
         # reconciles. Alerting on it would fire hardest exactly when the operator is behaving
         # correctly. refused_identity stays a diagnostic signal; the runbook has the query.
+        # refused_unsigned and refused_mac are objects the operator did not sign: someone else
+        # wrote them, or the key Secret was replaced. No release wrote unsigned caches; builds of
+        # main from before ADR 0014 did, and after upgrading fire this on cold reconciles until a
+        # fetch rewrites the cache.
         - alert: NTNOMMCacheRestoreRefused
-          expr: increase(ntn_operators_omm_cache_restore_total{result=~"refused_digest|refused_parse"}[1h]) > 0
+          expr: increase(ntn_operators_omm_cache_restore_total{result=~"refused_unsigned|refused_mac|refused_digest|refused_parse"}[1h]) > 0
           labels:
             severity: warning
           annotations:
             summary: "Durable OMM cache payload is unusable for {{`{{ $labels.namespace }}`}}/{{`{{ $labels.ephemeris }}`}}"
-            description: "A persisted OMM cache was found but its payload does not check out ({{`{{ $labels.result }}`}}), so the cold start proceeded without it. refused_digest: the stored payload does not match its recorded SHA-256 (corrupt, truncated or hand-edited); refused_parse: it no longer validates as an OMM set. Delete the object and let the next fetch repersist. Identity refusals are excluded from this alert on purpose — see the runbook."
+            description: "A persisted OMM cache was found but its payload does not check out ({{`{{ $labels.result }}`}}), so the cold start proceeded without it. refused_unsigned / refused_mac: the object carries no HMAC or not the operator's, so someone else wrote or changed it (check who can write ConfigMaps in the namespace), or the key Secret was replaced. refused_digest: the stored payload does not match its recorded SHA-256 (corrupt, truncated or hand-edited); refused_parse: it no longer validates as an OMM set. Delete the object and let the next fetch repersist. Identity refusals are excluded from this alert on purpose — see the runbook."
 {{- end }}
