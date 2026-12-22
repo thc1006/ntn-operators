@@ -13,6 +13,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -166,6 +167,13 @@ func TestFetchRetryDelay_PerErrorClass(t *testing.T) {
 	}
 	if got := fetchRetryDelay(ephemeris.ErrAuthFailed, interval, 1); got != maxAuthRetryBackoff {
 		t.Errorf("auth-failed fetch delay must be capped for recovery = %s, want %s", got, maxAuthRetryBackoff)
+	}
+	invalid := fmt.Errorf("%w: off the trusted origin", ephemeris.ErrInvalidSourceURL)
+	if got := fetchRetryDelay(invalid, interval, 1); got != interval {
+		t.Errorf("invalid-source-URL fetch delay = %s, want the refresh interval", got)
+	}
+	if classifyFetchErrClass(invalid) == fetchErrTransient {
+		t.Error("an invalid source URL must not be classed as transient")
 	}
 	// Transient ramps 1m, 2m, 4m … and is capped at the interval.
 	if got := fetchRetryDelay(errors.New("boom"), interval, 1); got != time.Minute {

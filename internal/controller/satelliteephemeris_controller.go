@@ -739,8 +739,9 @@ func fetchRetryDelay(fetchErr error, effectiveInterval time.Duration, failures i
 	case errors.Is(fetchErr, ephemeris.ErrRateLimited):
 		// Honor the source's policy (and any Retry-After); never faster than the refresh floor.
 		return max(effectiveInterval, retryAfterFrom(fetchErr))
-	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed):
-		// A redirect off --ephemeris-allowed-source-hosts; probe once per interval, like the cold path.
+	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed), errors.Is(fetchErr, ephemeris.ErrInvalidSourceURL):
+		// A redirect off --ephemeris-allowed-source-hosts, or a source URL the fetcher rejects:
+		// config errors; probe once per interval, like the cold path.
 		return effectiveInterval
 	case errors.Is(fetchErr, ephemeris.ErrAuthFailed):
 		// Bad credentials will not fix themselves, and hammering the login endpoint risks a
@@ -769,6 +770,7 @@ const (
 	fetchErrRateLimited                      // HTTP 403 / Retry-After: honor the source's cadence
 	fetchErrAuth                             // bad credentials: bounded re-probe (maxAuthRetryBackoff)
 	fetchErrNotAllowed                       // redirect off the source-host allow-list: once per interval
+	fetchErrInvalidURL                       // source URL the fetcher rejects: once per interval
 )
 
 // classifyFetchErrClass buckets err; a nil err classifies as transient (the zero value), which is
@@ -781,6 +783,8 @@ func classifyFetchErrClass(err error) fetchErrClass {
 		return fetchErrAuth
 	case errors.Is(err, netutil.ErrEndpointNotAllowed):
 		return fetchErrNotAllowed
+	case errors.Is(err, ephemeris.ErrInvalidSourceURL):
+		return fetchErrInvalidURL
 	default:
 		return fetchErrTransient
 	}
