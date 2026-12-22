@@ -136,6 +136,14 @@ spec:
               resources: [groundstationlifecycles/status, ntncellconfigs/status, ntnslices/status, satelliteephemeris/status]
               verbs: [get, patch, update]
           serviceAccountName: ntn-operators-controller-manager
+      permissions:
+        - rules:
+            # Leader election (--leader-elect) holds a Lease in the operator namespace, as
+            # config/rbac/leader_election_role.yaml grants outside OLM.
+            - apiGroups: [coordination.k8s.io]
+              resources: [leases]
+              verbs: [create, delete, get, list, patch, update, watch]
+          serviceAccountName: ntn-operators-controller-manager
       deployments:
         - label:
             app.kubernetes.io/name: ntn-operators
