@@ -165,3 +165,62 @@ func TestReconcile_StatusConflict_DoesNotAdvanceConfirmation(t *testing.T) {
 			"got ConsecutiveDegraded=%d, want 1", st.ConsecutiveDegraded)
 	}
 }
+
+// TestReconcile_MinObservationIntervalReachesEngine: a degraded sample 5s after the last counted
+// one does not count when the reconciler's interval is 15s (#411).
+func TestReconcile_MinObservationIntervalReachesEngine(t *testing.T) {
+	fixedNow := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
+	sch := makeScheme(t)
+	eph := &ntnv1alpha1.SatelliteEphemeris{
+		ObjectMeta: metav1.ObjectMeta{Name: "oneweb-constellation", Namespace: "default"},
+		Status: ntnv1alpha1.SatelliteEphemerisStatus{
+			NextPassWindows: []ntnv1alpha1.PassWindow{{
+				Satellite: "ONEWEB-0012", GroundStation: "gs",
+				AOS: metav1.Time{Time: fixedNow.Add(-1 * time.Hour)},
+				LOS: metav1.Time{Time: fixedNow.Add(1 * time.Hour)},
+			}},
+		},
+	}
+	meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
+		Type: ntnv1alpha1.ConditionPassesPredicted, Status: metav1.ConditionTrue, Reason: "Predicted",
+	})
+	confirm := int32(3)
+	nsObj := &ntnv1alpha1.NTNSlice{
+		ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "default", UID: "slice-uid-1", Generation: 1},
+		Spec: ntnv1alpha1.NTNSliceSpec{
+			Tenant:          "acme-corp",
+			TerrestrialPath: ntnv1alpha1.PathSpec{Provider: "chunghwa-telecom", APN: "internet", Priority: "primary"},
+			SatellitePath: ntnv1alpha1.SatellitePathSpec{
+				PathSpec:     ntnv1alpha1.PathSpec{Provider: "oneweb", Priority: "failover"},
+				EphemerisRef: "oneweb-constellation",
+			},
+			FailoverPolicy: ntnv1alpha1.FailoverPolicy{
+				Triggers:            []string{"rsrp < -120"},
+				SwitchbackDelay:     metav1.Duration{Duration: 60 * time.Second},
+				ConfirmationSamples: &confirm,
+			},
+		},
+		Status: ntnv1alpha1.NTNSliceStatus{ActivePathType: string(slice.PathTerrestrial)},
+	}
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(nsObj, eph).WithStatusSubresource(nsObj, eph).Build()
+	r := &NTNSliceReconciler{
+		Client: cli, Scheme: sch, Now: func() time.Time { return fixedNow },
+		MinObservationInterval: 15 * time.Second,
+	}
+	key := client.ObjectKeyFromObject(nsObj)
+	r.storeFlapState(key, nsObj.UID, nsObj.Generation,
+		slice.AntiFlapState{ConsecutiveDegraded: 1, LastCountedObservedAt: fixedNow.Add(-5 * time.Second)})
+	r.ReaderProvider = fakeReaderProvider{reader: fakeReader{res: slicemetrics.Result{
+		Metrics:     slice.Metrics{RSRP: -125, LatencyMs: 10, PacketLossPercent: 0},
+		LastFreshAt: fixedNow,
+		ObservedAt:  fixedNow,
+	}}}
+
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if st := r.loadFlapState(key, nsObj.UID, nsObj.Generation); st.ConsecutiveDegraded != 1 {
+		t.Fatalf("ConsecutiveDegraded = %d, want 1: a sample 5s after the last counted one must not count",
+			st.ConsecutiveDegraded)
+	}
+}

@@ -611,6 +611,10 @@ type AntiFlapConfig struct {
 	// MinTerrestrialDwell holds terrestrial for at least this long after a
 	// quality-driven switchback before another failover. 0 disables it.
 	MinTerrestrialDwell time.Duration
+	// MinObservationInterval is how far ObservedAt must move past the last counted
+	// sample for a sample to count again. Prometheus stamps instant-query results with
+	// the query time, so without it every reconcile counts. 0 counts any newer sample.
+	MinObservationInterval time.Duration
 }
 
 // AntiFlapState is the per-slice flap-suppression state. Two of its clocks are held only
@@ -703,6 +707,15 @@ func terrestrialConfirmedRecovered(triggers []string, m Metrics, margin float64)
 	return true
 }
 
+// newObservation reports whether a sample observed at observedAt counts after one
+// counted at last.
+func newObservation(observedAt, last time.Time, minInterval time.Duration) bool {
+	if !observedAt.After(last) {
+		return false
+	}
+	return last.IsZero() || observedAt.Sub(last) >= minInterval
+}
+
 // EvaluateFailoverWithAntiFlap wraps EvaluateFailoverWithHysteresis with the
 // in-memory anti-flap gates. It must be called ONLY with reliable metrics (the
 // caller fails static via EvaluateSafeHold otherwise). It:
@@ -737,29 +750,32 @@ func EvaluateFailoverWithAntiFlap(
 	//    metric). The recovery clock advances ONLY while confirmed-recovered, so the
 	//    switchback delay measures continuous PAST-hysteresis recovery and never counts
 	//    dead-band or unknown-metric time as recovery (H3/C1).
-	// Only a genuinely NEW observation advances the confirmation/recovery clocks. A replayed
-	// stale-cache value or a stalled-scrape duplicate (same or older source timestamp) carries no
-	// new information, so it HOLDS the counters: otherwise confirmationSamples would count reconcile
-	// calls, not distinct observations, and a metrics-source outage could replay one degraded sample
-	// N times into a failover (#203-M3). A zero ObservedAt (a reader that cannot supply a source
-	// timestamp) falls back to counting every call, preserving the prior behavior.
-	if observedAt.IsZero() || observedAt.After(st.LastCountedObservedAt) {
-		switch {
-		case terrestrialDegraded(triggers, metrics):
+	// Only a NEW observation counts toward confirmationSamples. A stale-cache replay, a
+	// stalled-scrape duplicate or a sample inside MinObservationInterval carries no new
+	// information, and counting it would let one degraded sample replayed N times fail over
+	// (#203-M3). Everything else applies to every sample: resets only delay a switch, and the
+	// base engine reads a zero recovery clock as "no delay", so the clock must start on any
+	// recovered sample. A zero ObservedAt (a reader with no source timestamp) counts every call.
+	fresh := observedAt.IsZero() || newObservation(observedAt, st.LastCountedObservedAt, cfg.MinObservationInterval)
+	switch {
+	case terrestrialDegraded(triggers, metrics):
+		if fresh {
 			st.ConsecutiveDegraded++
-			st.RecoveryObservedAt = time.Time{} // re-degraded → reset the switchback clock
-		case terrestrialConfirmedRecovered(triggers, metrics, hysteresisMargin):
-			st.ConsecutiveDegraded = 0
-			if st.RecoveryObservedAt.IsZero() {
-				st.RecoveryObservedAt = now // a fresh continuous past-hysteresis streak begins
-			}
-		default:
-			// Dead-band or unknown metric: neither degraded nor confirmed recovered. Break
-			// the recovery streak so a later confirmed recovery must re-accumulate the full
-			// switchback delay. (The evaluator independently holds on satellite here.)
-			st.ConsecutiveDegraded = 0
-			st.RecoveryObservedAt = time.Time{}
 		}
+		st.RecoveryObservedAt = time.Time{} // re-degraded → reset the switchback clock
+	case terrestrialConfirmedRecovered(triggers, metrics, hysteresisMargin):
+		st.ConsecutiveDegraded = 0
+		if st.RecoveryObservedAt.IsZero() {
+			st.RecoveryObservedAt = now // a fresh continuous past-hysteresis streak begins
+		}
+	default:
+		// Dead-band or unknown metric: neither degraded nor confirmed recovered. Break
+		// the recovery streak so a later confirmed recovery must re-accumulate the full
+		// switchback delay. (The evaluator independently holds on satellite here.)
+		st.ConsecutiveDegraded = 0
+		st.RecoveryObservedAt = time.Time{}
+	}
+	if fresh {
 		st.LastCountedObservedAt = observedAt
 	}
 

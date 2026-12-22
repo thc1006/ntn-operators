@@ -194,3 +194,63 @@ func TestAntiFlap_SwitchbackTimerResetsOnRedegrade(t *testing.T) {
 		t.Fatalf("t=115s must switch back after 60s continuous recovery, got %s (%s)", res.Decision, res.Reason)
 	}
 }
+
+// TestAntiFlap_MinObservationInterval: Prometheus stamps a sample with the query time, so
+// reconciles inside one interval must count as one observation, not several (#411).
+func TestAntiFlap_MinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, tc := range []struct {
+		after time.Duration
+		count int
+	}{{0, 1}, {5 * time.Second, 1}, {10 * time.Second, 1}, {16 * time.Second, 2}, {30 * time.Second, 2}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, afDegraded,
+			now.Add(tc.after), true, afSwitchbackDelay, now.Add(tc.after), 0, cfg, st)
+		if res.Decision != DecisionStay || st.ConsecutiveDegraded != tc.count {
+			t.Fatalf("at +%s: got %s count=%d, want Stay count=%d", tc.after, res.Decision, st.ConsecutiveDegraded, tc.count)
+		}
+	}
+	res, _ = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, afDegraded,
+		now.Add(31*time.Second), true, afSwitchbackDelay, now.Add(31*time.Second), 0, cfg, st)
+	if res.Decision != DecisionFailover {
+		t.Fatalf("third spaced observation: got %s, want Failover", res.Decision)
+	}
+}
+
+// TestAntiFlap_ResetInsideMinObservationInterval: a healthy sample inside the interval still
+// resets the count, so the degraded samples around it are not consecutive.
+func TestAntiFlap_ResetInsideMinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 2, MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}, {16 * time.Second, afDegraded}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if res.Decision != DecisionStay || st.ConsecutiveDegraded != 1 {
+		t.Fatalf("got %s count=%d, want Stay count=1", res.Decision, st.ConsecutiveDegraded)
+	}
+}
+
+// TestAntiFlap_RecoveryInsideMinObservationInterval: a recovered sample inside the interval
+// starts the recovery clock, so switchbackDelay still holds the satellite path.
+func TestAntiFlap_RecoveryInsideMinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathSatellite, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if res.Decision != DecisionStay || !st.RecoveryObservedAt.Equal(now.Add(5*time.Second)) {
+		t.Fatalf("got %s (%s) with recovery clock %v, want Stay with the clock started at +5s",
+			res.Decision, res.Reason, st.RecoveryObservedAt)
+	}
+}
