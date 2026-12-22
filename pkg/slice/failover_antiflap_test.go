@@ -194,3 +194,103 @@ func TestAntiFlap_SwitchbackTimerResetsOnRedegrade(t *testing.T) {
 		t.Fatalf("t=115s must switch back after 60s continuous recovery, got %s (%s)", res.Decision, res.Reason)
 	}
 }
+
+// TestAntiFlap_MinObservationInterval: Prometheus stamps a sample with the query time, so
+// reconciles inside one interval must count as one observation, not several (#411).
+func TestAntiFlap_MinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, tc := range []struct {
+		after time.Duration
+		count int
+	}{{0, 1}, {5 * time.Second, 1}, {10 * time.Second, 1}, {16 * time.Second, 2}, {30 * time.Second, 2}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, afDegraded,
+			now.Add(tc.after), true, afSwitchbackDelay, now.Add(tc.after), 0, cfg, st)
+		if res.Decision != DecisionStay || st.ConsecutiveDegraded != tc.count {
+			t.Fatalf("at +%s: got %s count=%d, want Stay count=%d", tc.after, res.Decision, st.ConsecutiveDegraded, tc.count)
+		}
+	}
+	res, _ = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, afDegraded,
+		now.Add(31*time.Second), true, afSwitchbackDelay, now.Add(31*time.Second), 0, cfg, st)
+	if res.Decision != DecisionFailover {
+		t.Fatalf("third spaced observation: got %s, want Failover", res.Decision)
+	}
+}
+
+// TestAntiFlap_ResetInsideMinObservationInterval: a healthy sample inside the interval still
+// resets the count, so the degraded samples around it are not consecutive.
+func TestAntiFlap_ResetInsideMinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 2, MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}, {16 * time.Second, afDegraded}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if res.Decision != DecisionStay || st.ConsecutiveDegraded != 1 {
+		t.Fatalf("got %s count=%d, want Stay count=1", res.Decision, st.ConsecutiveDegraded)
+	}
+}
+
+// TestAntiFlap_RecoveryInsideMinObservationInterval: a recovered sample inside the interval
+// starts the recovery clock, so switchbackDelay still holds the satellite path.
+func TestAntiFlap_RecoveryInsideMinObservationInterval(t *testing.T) {
+	cfg := AntiFlapConfig{MinObservationInterval: 15 * time.Second}
+	var st AntiFlapState
+	var res FailoverResult
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}} {
+		res, st = EvaluateFailoverWithAntiFlap(context.Background(), PathSatellite, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if res.Decision != DecisionStay || !st.RecoveryObservedAt.Equal(now.Add(5*time.Second)) {
+		t.Fatalf("got %s (%s) with recovery clock %v, want Stay with the clock started at +5s",
+			res.Decision, res.Reason, st.RecoveryObservedAt)
+	}
+}
+
+// TestAntiFlap_FirstDegradedAfterHealthyCounts: a degraded sample right after a healthy one is a
+// different scrape, so the spacing does not delay the first count of a run.
+func TestAntiFlap_FirstDegradedAfterHealthyCounts(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: time.Minute}
+	var st AntiFlapState
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}, {10 * time.Second, afDegraded}} {
+		_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if st.ConsecutiveDegraded != 1 {
+		t.Fatalf("count = %d, want 1", st.ConsecutiveDegraded)
+	}
+}
+
+// TestAntiFlap_UncountedSamplesStillReset: a degraded or unknown sample that does not count
+// toward confirmationSamples still resets the recovery clock, and an unknown one the count.
+func TestAntiFlap_UncountedSamplesStillReset(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: time.Minute}
+	unknown := afHealthy
+	unknown.RSRPMissing = true
+	replayed := now.Add(-time.Hour) // older than anything counted
+
+	st := AntiFlapState{RecoveryObservedAt: now, LastCountedObservedAt: now}
+	_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathSatellite, triggers, afDegraded,
+		replayed, true, afSwitchbackDelay, now.Add(time.Second), 0, cfg, st)
+	if !st.RecoveryObservedAt.IsZero() {
+		t.Errorf("uncounted degraded sample kept the recovery clock at %v", st.RecoveryObservedAt)
+	}
+
+	st = AntiFlapState{ConsecutiveDegraded: 2, RecoveryObservedAt: now, LastCountedObservedAt: now}
+	_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, unknown,
+		replayed, true, afSwitchbackDelay, now.Add(time.Second), 0, cfg, st)
+	if st.ConsecutiveDegraded != 0 || !st.RecoveryObservedAt.IsZero() {
+		t.Errorf("unknown sample left count=%d clock=%v, want 0 and zero", st.ConsecutiveDegraded, st.RecoveryObservedAt)
+	}
+}

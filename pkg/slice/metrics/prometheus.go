@@ -139,9 +139,8 @@ func (r *prometheusReader) Read(ctx context.Context, ns *ntnv1alpha1.NTNSlice) (
 		}
 		f.set(v)
 		f.present() // real value obtained → the field is present (I-10)
-		// The observation instant is the freshest per-metric sample time: it advances only
-		// when the source produced a new scrape for at least one queried metric, so a stalled
-		// scrape (same samples re-returned) leaves it unchanged.
+		// The observation instant is the latest per-metric sample time. Prometheus stamps
+		// instant-query samples with the evaluation time, so this is about the read time.
 		if ts.After(observedAt) {
 			observedAt = ts
 		}
@@ -209,8 +208,7 @@ func (r *prometheusReader) fetch(ctx context.Context, q string) (result float64,
 			reason = reasonNonFinite
 			return 0, time.Time{}, fmt.Errorf("prometheusReader: query %q non-finite (%v): %w", q, f, ErrNoMetrics)
 		}
-		// value[0].Timestamp is the source scrape time of the selected sample — the identity
-		// of THIS observation, which a stalled scrape or a stale-cache replay leaves unchanged.
+		// value[0].Timestamp is the evaluation time, not the scrape time.
 		return f, value[0].Timestamp.Time(), nil
 	default:
 		reason = reasonUnsupportedType

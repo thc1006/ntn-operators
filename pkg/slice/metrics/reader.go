@@ -44,12 +44,11 @@ var ErrNoMetrics = errors.New("metrics: no value available")
 // successful read. A zero value means the reader does not track freshness
 // (e.g., annotationReader, which has no notion of "out of date").
 //
-// ObservedAt is the SOURCE timestamp of the underlying observation (for Prometheus,
-// model.Sample.Timestamp), NOT the read time — so a stale-cache replay carries the
-// original observation's timestamp, and a reachable source that keeps returning the
-// same (stalled-scrape) sample carries an unchanged timestamp. The anti-flap engine
-// counts a confirmation only when ObservedAt advances, so a replayed or duplicate
-// observation cannot falsely satisfy confirmationSamples (#203-M3). A zero value means
+// ObservedAt is the timestamp the source gives the observation, so a stale-cache replay
+// carries the original one. For Prometheus it is model.Sample.Timestamp, which an instant
+// query sets to the evaluation (query) time, not the scrape time. The anti-flap engine
+// counts a degraded sample only when ObservedAt is newer than the last counted one, and
+// within a run at least AntiFlapConfig.MinObservationInterval newer (#203-M3, #411). A zero value means
 // the reader cannot supply a source timestamp; the engine then falls back to counting
 // each call (the prior behavior).
 type Result struct {

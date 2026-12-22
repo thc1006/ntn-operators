@@ -456,6 +456,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`confirmationSamples` no longer counts two reads of one Prometheus scrape as two samples (#411).**
+  Prometheus stamps instant-query results with the query time, so every reconcile, including the ones
+  that watch events trigger, counted as a new observation. Within a run of degraded samples, a sample
+  now counts only when its timestamp is at least `--ntnslice-min-observation-interval` past the last
+  counted one; the first sample of a run counts at once. The default is 15s. Set it to the Prometheus
+  scrape interval (Prometheus uses 1m when `scrape_interval` is unset): a smaller value still counts
+  two reads of one scrape. 0 counts every newer sample; a negative value is rejected at startup. Only
+  the count waits: a healthy or unknown sample still resets it, and a healthy one starts the
+  switchback delay. A stale-cache replay of a healthy sample now also starts that delay, where it used
+  to hold the state; with a zero recovery clock the engine used to switch back at once. With N
+  `confirmationSamples`, failover can now take N-1 times this flag rounded up to whole reconcile
+  intervals (at least one), so 60s with a 30s requeue instead of 30s per count when the flag is 31s.
+
 - **Two `SatelliteEphemeris` objects with long names no longer contend for one durable OMM cache
   ConfigMap.** The cache name was `<cr-name>-omm-cache` with the name truncated to fit the 253-char
   limit, so every CR sharing a 243-character prefix mapped onto the *same* object. The owner-UID

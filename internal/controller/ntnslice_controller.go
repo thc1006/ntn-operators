@@ -86,6 +86,8 @@ type NTNSliceReconciler struct {
 	Recorder                events.EventRecorder
 	MaxConcurrentReconciles int
 	Now                     func() time.Time
+	// MinObservationInterval is slice.AntiFlapConfig.MinObservationInterval for every slice.
+	MinObservationInterval time.Duration
 
 	// ReaderProvider chooses the metrics Reader for each NTNSlice based on
 	// spec.metricsSource. If nil, the reconciler lazily builds a default
@@ -417,7 +419,8 @@ func (r *NTNSliceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		// in-memory recovery clock rather than status.lastFailover, so it resets on
 		// re-degradation (I-9 timer-reset).
 		afCfg := slice.AntiFlapConfig{
-			MinTerrestrialDwell: ns.Spec.FailoverPolicy.MinTerrestrialDwell.Duration,
+			MinTerrestrialDwell:    ns.Spec.FailoverPolicy.MinTerrestrialDwell.Duration,
+			MinObservationInterval: r.MinObservationInterval,
 		}
 		if ns.Spec.FailoverPolicy.ConfirmationSamples != nil {
 			afCfg.ConfirmationSamples = int(*ns.Spec.FailoverPolicy.ConfirmationSamples)
