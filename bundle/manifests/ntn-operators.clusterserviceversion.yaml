@@ -138,11 +138,15 @@ spec:
           serviceAccountName: ntn-operators-controller-manager
       permissions:
         - rules:
-            # Leader election (--leader-elect) holds a Lease in the operator namespace, as
-            # config/rbac/leader_election_role.yaml grants outside OLM.
+            # Leader election (--leader-elect). With AllNamespaces OLM grants these cluster-wide,
+            # so get and update name the one Lease; create cannot be limited by name.
             - apiGroups: [coordination.k8s.io]
               resources: [leases]
-              verbs: [create, delete, get, list, patch, update, watch]
+              verbs: [create]
+            - apiGroups: [coordination.k8s.io]
+              resources: [leases]
+              resourceNames: [b1076767.operators.dev]
+              verbs: [get, update]
           serviceAccountName: ntn-operators-controller-manager
       deployments:
         - label:
