@@ -106,6 +106,10 @@ Restore only when:
 
 The original fetch time is preserved. Restore cannot make old data fresh.
 
+These checks do not show that the operator wrote the object: anyone who can
+read the CR can compute them (#410). [ADR 0014](0014-authenticated-omm-cache-restore.md)
+(proposed) replaces this rule.
+
 ### API access
 
 Use an uncached reader for one-off gets. Writes use normal client methods.
