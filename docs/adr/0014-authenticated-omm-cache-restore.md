@@ -134,9 +134,9 @@ forged writer.
   The cluster-wide `get` on Secrets means the operator itself can read it; no
   tenant gains anything new.
 - `create` with `get` on Secrets in the operator namespace lets the operator
-  mint a token Secret for a ServiceAccount in that namespace. Only the
-  operator's own accounts are expected there, so it gains no rights it does
-  not hold.
+  mint a token Secret for any ServiceAccount in that namespace. The operator
+  MUST therefore run in a namespace of its own; installed into a shared one
+  such as `kube-system` or `default`, it would gain those accounts' rights.
 - A forger can still delete or corrupt the object. That costs continuity and
   is counted (`refused_mac`, or `refused_unsigned` if the MAC is removed), but
   is never served.
