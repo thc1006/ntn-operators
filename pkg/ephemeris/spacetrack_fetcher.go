@@ -32,6 +32,8 @@ import (
 
 	"github.com/go-logr/logr"
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/thc1006/ntn-operators/pkg/netutil"
 )
 
 // SpaceTrackFetcher implements GPFetcher for Space-Track.org OMM JSON endpoints.
@@ -220,7 +222,7 @@ func (f *SpaceTrackFetcher) doLogin(ctx context.Context, username, password stri
 
 	resp, err := f.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("login request failed: %w", err)
+		return fmt.Errorf("login request failed: %w", netutil.RedactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// Read the login body (small; also drains it for connection reuse). Space-Track
@@ -286,7 +288,7 @@ func (f *SpaceTrackFetcher) doFetchGPRaw(ctx context.Context, gpURL string) ([]b
 
 	resp, err := f.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("GP request failed: %w", err)
+		return nil, fmt.Errorf("GP request failed: %w", netutil.RedactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 

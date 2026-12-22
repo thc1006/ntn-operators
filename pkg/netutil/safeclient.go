@@ -261,8 +261,8 @@ func NewSafeHTTPClient(timeout time.Duration, opts ...Option) *http.Client {
 			// carries a session cookie that a downgrade would leak in the clear; and a
 			// downgrade is never a legitimate move for a data source we reached over TLS.
 			if len(via) > 0 && via[0].URL != nil && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
-				log.V(1).Info("blocked https->http downgrade redirect", "to", req.URL.Redacted())
-				return fmt.Errorf("refusing https->http downgrade redirect to %s", req.URL.Redacted())
+				log.V(1).Info("blocked https->http downgrade redirect", "host", host)
+				return fmt.Errorf("refusing https->http downgrade redirect to host %q", host)
 			}
 			if cfg.privateHostAllowlist.ContainsHost(host) {
 				log.V(2).Info("redirect target in private-host allowlist", "host", host)

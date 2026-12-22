@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,14 +127,15 @@ func TestSourceHostAllowlist_RefusalServesNoCache(t *testing.T) {
 }
 
 // TestSourceHostAllowlist_RedirectOffList builds the GP client as cmd/main.go does. A listed
-// host that redirects to an unlisted one must not get the unlisted one contacted.
+// host that redirects to an unlisted one must not get the unlisted one contacted, and the
+// error, which reaches the CR, must not carry the Location's password or query.
 func TestSourceHostAllowlist_RedirectOffList(t *testing.T) {
 	var contacted atomic.Bool
 	unlisted := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { contacted.Store(true) }))
 	defer unlisted.Close()
 	_, port, _ := net.SplitHostPort(unlisted.Listener.Addr().String())
 	listed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://localhost:"+port+"/gp.php", http.StatusFound)
+		http.Redirect(w, r, "http://user:secret@localhost:"+port+"/gp.php?token=abc123", http.StatusFound)
 	}))
 	defer listed.Close()
 
@@ -156,6 +158,9 @@ func TestSourceHostAllowlist_RedirectOffList(t *testing.T) {
 	if reason != reasonSourceHostNotAllowed || requeueAfter != 4*time.Hour || asErr {
 		t.Fatalf("classifyFetchError(%v) = (%s, %s, %v), want (%s, 4h0m0s, false)",
 			fetchErr, reason, requeueAfter, asErr, reasonSourceHostNotAllowed)
+	}
+	if msg := fetchErr.Error(); strings.Contains(msg, "secret") || strings.Contains(msg, "token") {
+		t.Errorf("fetch error %q carries the redirect's password or query", msg)
 	}
 }
 

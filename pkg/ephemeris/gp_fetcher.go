@@ -282,7 +282,7 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 
 	resp, err := f.httpClient.Do(req)
 	if err != nil {
-		return GPFetchResult{}, fmt.Errorf("executing request: %w", err)
+		return GPFetchResult{}, fmt.Errorf("executing request: %w", netutil.RedactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 

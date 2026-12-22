@@ -131,5 +131,5 @@ type promClient struct {
 
 func (c *promClient) Query(ctx context.Context, q string, ts time.Time) (model.Value, error) {
 	v, _, _, err := c.api.Query(ctx, q, ts)
-	return v, err
+	return v, netutil.RedactURLError(err)
 }
