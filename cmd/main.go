@@ -175,9 +175,10 @@ func main() {
 			"is the fixed API base and is not gated by this flag.")
 	var sliceMinObservationInterval time.Duration
 	flag.DurationVar(&sliceMinObservationInterval, "ntnslice-min-observation-interval", 15*time.Second,
-		"Minimum time between two metrics samples that NTNSlice failoverPolicy.confirmationSamples "+
-			"counts separately. Prometheus stamps instant-query results with the query time, so set "+
-			"this to the scrape interval. 0 counts every sample with a newer timestamp.")
+		"Minimum time between two degraded metrics samples in one run that NTNSlice "+
+			"failoverPolicy.confirmationSamples counts separately. Prometheus stamps instant-query "+
+			"results with the query time, so set this to the scrape interval (Prometheus uses 1m "+
+			"when scrape_interval is unset). 0 counts every sample with a newer timestamp.")
 	var remoteControlAllowedHosts string
 	flag.StringVar(&remoteControlAllowedHosts, "remote-control-allowed-endpoint-hosts", "",
 		"Comma-separated list of hostnames any NTNCellConfig "+
@@ -252,6 +253,11 @@ func main() {
 		metricsServerOptions.CertDir = metricsCertPath
 		metricsServerOptions.CertName = metricsCertName
 		metricsServerOptions.KeyName = metricsCertKey
+	}
+
+	if sliceMinObservationInterval < 0 {
+		setupLog.Error(nil, "--ntnslice-min-observation-interval must not be negative", "value", sliceMinObservationInterval)
+		os.Exit(1)
 	}
 
 	mgrOpts := newManagerOptions(scheme, metricsServerOptions, probeAddr, enableLeaderElection)

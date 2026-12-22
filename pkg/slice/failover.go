@@ -612,8 +612,9 @@ type AntiFlapConfig struct {
 	// quality-driven switchback before another failover. 0 disables it.
 	MinTerrestrialDwell time.Duration
 	// MinObservationInterval is how far ObservedAt must move past the last counted
-	// sample for a sample to count again. Prometheus stamps instant-query results with
-	// the query time, so without it every reconcile counts. 0 counts any newer sample.
+	// degraded sample for the next one in the same run to count. Prometheus stamps
+	// instant-query results with the query time, so without it every reconcile counts.
+	// 0 counts any newer sample.
 	MinObservationInterval time.Duration
 }
 
@@ -643,12 +644,9 @@ type AntiFlapState struct {
 	// available satellite (a quality-driven, ping-pong-prone hand-back — NOT a
 	// pass-ended forced switchback). Min-dwell is measured from here.
 	LastSwitchback time.Time
-	// LastCountedObservedAt is the source timestamp (Result.ObservedAt) of the most recent
-	// observation that advanced the anti-flap state. A degraded/recovered sample updates the
-	// counters only when its ObservedAt is newer than this, so a stale-cache replay or a
-	// stalled-scrape duplicate (same or older timestamp) HOLDS the state instead of falsely
-	// confirming it — making confirmationSamples count DISTINCT observations, not reconcile
-	// calls (#203-M3). Zero when no timestamped observation has been counted yet.
+	// LastCountedObservedAt is the ObservedAt of the last degraded sample counted toward
+	// confirmationSamples. A degraded sample with the same or an older timestamp, such as a
+	// stale-cache replay, is not counted (#203-M3). Zero when none has been counted.
 	LastCountedObservedAt time.Time
 }
 
@@ -707,13 +705,18 @@ func terrestrialConfirmedRecovered(triggers []string, m Metrics, margin float64)
 	return true
 }
 
-// newObservation reports whether a sample observed at observedAt counts after one
-// counted at last.
-func newObservation(observedAt, last time.Time, minInterval time.Duration) bool {
+// countDegraded reports whether a degraded sample observed at observedAt is a new
+// observation. The first sample of a run needs no spacing: what preceded it was not
+// a counted degraded sample, or was reset.
+func countDegraded(observedAt time.Time, st AntiFlapState, minInterval time.Duration) bool {
+	last := st.LastCountedObservedAt
+	if observedAt.IsZero() {
+		return true
+	}
 	if !observedAt.After(last) {
 		return false
 	}
-	return last.IsZero() || observedAt.Sub(last) >= minInterval
+	return st.ConsecutiveDegraded == 0 || last.IsZero() || observedAt.Sub(last) >= minInterval
 }
 
 // EvaluateFailoverWithAntiFlap wraps EvaluateFailoverWithHysteresis with the
@@ -750,17 +753,17 @@ func EvaluateFailoverWithAntiFlap(
 	//    metric). The recovery clock advances ONLY while confirmed-recovered, so the
 	//    switchback delay measures continuous PAST-hysteresis recovery and never counts
 	//    dead-band or unknown-metric time as recovery (H3/C1).
-	// Only a NEW observation counts toward confirmationSamples. A stale-cache replay, a
-	// stalled-scrape duplicate or a sample inside MinObservationInterval carries no new
-	// information, and counting it would let one degraded sample replayed N times fail over
-	// (#203-M3). Everything else applies to every sample: resets only delay a switch, and the
-	// base engine reads a zero recovery clock as "no delay", so the clock must start on any
-	// recovered sample. A zero ObservedAt (a reader with no source timestamp) counts every call.
-	fresh := observedAt.IsZero() || newObservation(observedAt, st.LastCountedObservedAt, cfg.MinObservationInterval)
+	// A degraded sample counts toward confirmationSamples only if countDegraded says it is a
+	// new observation: a stale-cache replay repeats its timestamp (#203-M3), and Prometheus
+	// stamps an instant query with the query time, so two reads of one scrape differ only by
+	// less than the scrape interval (#411). Resets and the recovery clock apply to every
+	// sample: they only delay a switch, and the base engine reads a zero recovery clock as
+	// "no delay". A zero ObservedAt (a reader with no source timestamp) counts every call.
 	switch {
 	case terrestrialDegraded(triggers, metrics):
-		if fresh {
+		if countDegraded(observedAt, st, cfg.MinObservationInterval) {
 			st.ConsecutiveDegraded++
+			st.LastCountedObservedAt = observedAt
 		}
 		st.RecoveryObservedAt = time.Time{} // re-degraded → reset the switchback clock
 	case terrestrialConfirmedRecovered(triggers, metrics, hysteresisMargin):
@@ -774,9 +777,6 @@ func EvaluateFailoverWithAntiFlap(
 		// switchback delay. (The evaluator independently holds on satellite here.)
 		st.ConsecutiveDegraded = 0
 		st.RecoveryObservedAt = time.Time{}
-	}
-	if fresh {
-		st.LastCountedObservedAt = observedAt
 	}
 
 	// 2. Run the base engine, measuring the switchback delay from the recovery

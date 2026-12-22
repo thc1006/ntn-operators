@@ -254,3 +254,43 @@ func TestAntiFlap_RecoveryInsideMinObservationInterval(t *testing.T) {
 			res.Decision, res.Reason, st.RecoveryObservedAt)
 	}
 }
+
+// TestAntiFlap_FirstDegradedAfterHealthyCounts: a degraded sample right after a healthy one is a
+// different scrape, so the spacing does not delay the first count of a run.
+func TestAntiFlap_FirstDegradedAfterHealthyCounts(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: time.Minute}
+	var st AntiFlapState
+	for _, s := range []struct {
+		after time.Duration
+		m     Metrics
+	}{{0, afDegraded}, {5 * time.Second, afHealthy}, {10 * time.Second, afDegraded}} {
+		_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, s.m,
+			now.Add(s.after), true, afSwitchbackDelay, now.Add(s.after), 0, cfg, st)
+	}
+	if st.ConsecutiveDegraded != 1 {
+		t.Fatalf("count = %d, want 1", st.ConsecutiveDegraded)
+	}
+}
+
+// TestAntiFlap_UncountedSamplesStillReset: a degraded or unknown sample that does not count
+// toward confirmationSamples still resets the recovery clock, and an unknown one the count.
+func TestAntiFlap_UncountedSamplesStillReset(t *testing.T) {
+	cfg := AntiFlapConfig{ConfirmationSamples: 3, MinObservationInterval: time.Minute}
+	unknown := afHealthy
+	unknown.RSRPMissing = true
+	replayed := now.Add(-time.Hour) // older than anything counted
+
+	st := AntiFlapState{RecoveryObservedAt: now, LastCountedObservedAt: now}
+	_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathSatellite, triggers, afDegraded,
+		replayed, true, afSwitchbackDelay, now.Add(time.Second), 0, cfg, st)
+	if !st.RecoveryObservedAt.IsZero() {
+		t.Errorf("uncounted degraded sample kept the recovery clock at %v", st.RecoveryObservedAt)
+	}
+
+	st = AntiFlapState{ConsecutiveDegraded: 2, RecoveryObservedAt: now, LastCountedObservedAt: now}
+	_, st = EvaluateFailoverWithAntiFlap(context.Background(), PathTerrestrial, triggers, unknown,
+		replayed, true, afSwitchbackDelay, now.Add(time.Second), 0, cfg, st)
+	if st.ConsecutiveDegraded != 0 || !st.RecoveryObservedAt.IsZero() {
+		t.Errorf("unknown sample left count=%d clock=%v, want 0 and zero", st.ConsecutiveDegraded, st.RecoveryObservedAt)
+	}
+}
