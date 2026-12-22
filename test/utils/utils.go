@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2" // nolint:revive,staticcheck
@@ -130,19 +131,33 @@ func IsCertManagerCRDsInstalled() bool {
 	return false
 }
 
-// LoadImageToKindClusterWithName loads a local docker image to the kind cluster
+// LoadImageToKindClusterWithName loads a local image into the kind cluster.
+// `kind load docker-image` runs docker itself, so with podman as CONTAINER_TOOL
+// the image is saved to an archive and loaded with `kind load image-archive`.
 func LoadImageToKindClusterWithName(name string) error {
 	cluster := defaultKindCluster
 	if v, ok := os.LookupEnv("KIND_CLUSTER"); ok {
 		cluster = v
 	}
-	kindOptions := []string{"load", "docker-image", name, "--name", cluster}
 	kindBinary := defaultKindBinary
 	if v, ok := os.LookupEnv("KIND"); ok {
 		kindBinary = v
 	}
-	cmd := exec.Command(kindBinary, kindOptions...)
-	_, err := Run(cmd)
+	tool := os.Getenv("CONTAINER_TOOL")
+	if filepath.Base(tool) != "podman" {
+		_, err := Run(exec.Command(kindBinary, "load", "docker-image", name, "--name", cluster))
+		return err
+	}
+	dir, err := os.MkdirTemp("", "kind-load-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	archive := filepath.Join(dir, "image.tar")
+	if _, err := Run(exec.Command(tool, "save", "--format", "docker-archive", "-o", archive, name)); err != nil {
+		return err
+	}
+	_, err = Run(exec.Command(kindBinary, "load", "image-archive", archive, "--name", cluster))
 	return err
 }
 
