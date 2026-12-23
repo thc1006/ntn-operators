@@ -74,8 +74,10 @@ spec:
         {{- if or .Values.manager.env .Values.manager.envOverrides }}
         env:
         {{- range .Values.manager.env }}
+        {{- if not (hasKey ($.Values.manager.envOverrides | default dict) .name) }}
         - name: {{ .name }}
           value: {{ .value | quote }}
+        {{- end }}
         {{- end }}
         {{- range $key, $value := .Values.manager.envOverrides }}
         - name: {{ $key }}

@@ -428,7 +428,7 @@ HELM_CHART_DIR ?= dist/chart
 ## Additional arguments to pass to helm commands
 HELM_EXTRA_ARGS ?=
 
-HELM_VERSION ?= v3.22.2
+HELM_VERSION ?= v4.3.3
 .PHONY: install-helm
 install-helm: $(LOCALBIN) ## Install Helm (pinned version).
 	@{ command -v "$(HELM)" > /dev/null 2>&1 && "$(HELM)" version --short 2>/dev/null | grep -q "$(HELM_VERSION)"; } || { \

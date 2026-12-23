@@ -10,7 +10,8 @@ on:
       - 'config/crd/**'
       - 'config/manager/**'
       - 'config/rbac/**'
-      - 'bundle/manifests/ntn-operators.clusterserviceversion.yaml'
+      - 'config/default/**'
+      - 'bundle/manifests/**'
       - 'hack/**'
       - 'Makefile'
       - '.github/workflows/**'
@@ -22,7 +23,8 @@ on:
       - 'config/crd/**'
       - 'config/manager/**'
       - 'config/rbac/**'
-      - 'bundle/manifests/ntn-operators.clusterserviceversion.yaml'
+      - 'config/default/**'
+      - 'bundle/manifests/**'
       - 'hack/**'
       - 'Makefile'
       - '.github/workflows/**'
@@ -78,3 +80,31 @@ jobs:
       # reconcile→status-write path fails CI rather than flaking in production.
       - name: Run race tests
         run: make test-race
+
+  # The declared minimum and the newest release. The jobs above run the version that k8s.io/api in
+  # go.mod selects.
+  compat:
+    name: envtest on Kubernetes ${{ matrix.k8s }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        k8s: ['1.31', '1.38']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache envtest binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin/k8s
+          key: envtest-${{ runner.os }}-${{ matrix.k8s }}-${{ hashFiles('Makefile', 'go.mod', 'go.sum') }}
+
+      - name: Run tests
+        run: make test ENVTEST_K8S_VERSION=${{ matrix.k8s }}

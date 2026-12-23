@@ -102,6 +102,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The OLM bundle ships the metrics Service and a reader ClusterRole (#425).** Bind
+  `ntn-operators-olm-metrics-reader` to the scraper's ServiceAccount with a ClusterRoleBinding and
+  scrape `ntn-operators-controller-manager-metrics-service` on port 8443. The CSV's pod gains the
+  `app.kubernetes.io/name: ntn-operators` label that the Service selects. The bundle ships no
+  ServiceMonitor or alert rules: one holding either fails to install on a cluster without the
+  Prometheus Operator CRDs.
+
 - **The durable OMM cache is now observable, and its silent failure modes alert.** Persisting the
   last-good element set is best-effort by design (a write failure must not fail live reconciliation),
   which is exactly why it needed signals: without them the cache can fail to write for weeks and the
@@ -301,6 +308,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
+  3.22.2 installed keeps client-side apply; a new install uses server-side apply. Helm 3 still reads
+  the packaged chart.
+
 - **`NTNSlice`'s `FailoverReady` reasons now name the cause, replacing the single overstated
   `SatelliteUnavailable`.** ⚠ **These strings are API-visible — dashboards and alerts that key on
   them need updating.** The condition **type is unchanged** (`FailoverReady`): renaming a condition
@@ -466,11 +477,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
+  rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
+
 - **The OLM bundle now lets the operator authorize metrics scrapes (#421).** The CSV lacked `create`
   on `tokenreviews` and `subjectaccessreviews`, so an authenticated `GET /metrics` returned 500. The
   kustomize config and the Helm chart already granted both. Every release with a bundle, v0.4.0 to
   v0.7.0, is affected; there, bind the built-in `system:auth-delegator` ClusterRole to the operator's
-  ServiceAccount. The bundle still ships no metrics Service, reader ClusterRole or alert rules.
+  ServiceAccount.
 
 - **`confirmationSamples` no longer counts two reads of one Prometheus scrape as two samples (#411).**
   Prometheus stamps instant-query results with the query time, so every reconcile, including the ones
@@ -484,6 +498,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to hold the state; with a zero recovery clock the engine used to switch back at once. With N
   `confirmationSamples`, failover can now take N-1 times this flag rounded up to whole reconcile
   intervals (at least one), so 60s with a 30s requeue instead of 30s per count when the flag is 31s.
+
+- **The OLM bundle now grants the Lease permissions that leader election needs (#419).** The CSV
+  passed `--leader-elect` but granted nothing on `leases`, so the manager never became leader and no
+  controller started, while the pod still showed `Running`. Every release with a bundle, v0.4.0 to
+  v0.7.0, is affected; there, add a Role in the operator's namespace granting `get`, `create` and
+  `update` on `leases`, and bind it to the `ntn-operators-controller-manager` ServiceAccount.
 
 - **Two `SatelliteEphemeris` objects with long names no longer contend for one durable OMM cache
   ConfigMap.** The cache name was `<cr-name>-omm-cache` with the name truncated to fit the 253-char
@@ -775,6 +795,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admission rule now truly enforces the "finite number" its message promises and stays in
   lockstep with the runtime parse (the `trigger_cel_test` agreement corpus now covers `1e9999`)
   (#220 C4).
+
+- **The CSV no longer sets `spec.skipRange` (#423).** `ClusterServiceVersion` has no such field, so a
+  server-side apply rejected the file. Upgrade edges come from version order, as they already did for
+  the published bundles.
 
 ### Upgrade notes
 

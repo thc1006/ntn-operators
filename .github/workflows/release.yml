@@ -218,7 +218,7 @@ jobs:
 
       - name: Install Helm
         env:
-          HELM_VERSION: v3.22.2
+          HELM_VERSION: v4.3.3
         run: |
           set -euo pipefail
           TMPDIR="$(mktemp -d)"

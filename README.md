@@ -70,7 +70,7 @@ graph TB
 - Go 1.27+
 - Kubernetes 1.31+ (CEL validation, incl. the IP-address library used to validate the gNB remote-control endpoint)
 - kubectl
-- Helm v3.16+ (optional, for Helm-based install)
+- Helm 4, or 3.16+ until [Helm 3 security fixes end](https://helm.sh/blog/helm-v3-end-of-life) on 2027-02-10 (optional, for Helm-based install)
 - kpt v1.0.0-beta.55+ (optional, for Nephio kpt package install)
 
 ### Option A: Helm Install
