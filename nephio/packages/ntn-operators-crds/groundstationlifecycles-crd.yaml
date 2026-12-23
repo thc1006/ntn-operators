@@ -174,6 +174,9 @@ spec:
                       healthCheckInterval is how often to check ground station health. A positive value below 5s
                       is treated as 5s, and zero or less as 30s.
                     type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration such as 30s, 5m or 1h30m
+                      rule: type(duration(self)) == google.protobuf.Duration
                 type: object
             required:
             - deployment

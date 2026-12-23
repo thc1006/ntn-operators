@@ -126,11 +126,20 @@ func PredictPasses(
 	type workItem struct {
 		omm     sgp4.OMM
 		station GroundStation
+		stop    func() time.Time
 	}
 	var work []workItem
 	for _, omm := range filtered {
+		// SGP4 can return positions again after it reports decay, so stop at the first failure.
+		end := sync.OnceValue(func() time.Time {
+			tle, err := omm.ToTLE()
+			if err != nil {
+				return stop // predictSingle reports it
+			}
+			return lastPropagatable(tle, start, stop)
+		})
 		for _, gs := range stations {
-			work = append(work, workItem{omm: omm, station: gs})
+			work = append(work, workItem{omm: omm, station: gs, stop: end})
 		}
 	}
 
@@ -154,7 +163,7 @@ func PredictPasses(
 				if ctx.Err() != nil {
 					return // cancelled/timed-out: stop pulling new work items
 				}
-				passes, err := predictSingleFn(item.omm, item.station, start, stop, minElevation)
+				passes, err := predictSingleFn(item.omm, item.station, start, item.stop(), minElevation)
 				mu.Lock()
 				if err != nil && firstErr == nil {
 					firstErr = err
@@ -272,14 +281,6 @@ func predictSingle(
 		gs.Latitude, gs.Longitude, gs.Altitude,
 		start, stop, DefaultStepSeconds,
 	)
-	if err != nil {
-		// A pass still open where SGP4 stops propagating (a decaying satellite) fails the whole
-		// call, so retry up to the last time it propagates to keep the passes before it.
-		passes, err = tle.GeneratePasses(
-			gs.Latitude, gs.Longitude, gs.Altitude,
-			start, lastPropagatable(tle, start, stop), DefaultStepSeconds,
-		)
-	}
 	if err != nil {
 		// Propagation errors (e.g., decayed satellite) are non-fatal; skip this satellite.
 		return nil, nil

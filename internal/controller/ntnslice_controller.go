@@ -583,6 +583,7 @@ func (r *NTNSliceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 func (r *NTNSliceReconciler) persistStatusIfChanged(
 	ctx context.Context, ns *ntnv1alpha1.NTNSlice, oldStatus *ntnv1alpha1.NTNSliceStatus, pending []deferredEvent,
 ) error {
+	capMessages(ns.Status.Conditions)
 	if equality.Semantic.DeepEqual(oldStatus, &ns.Status) && len(pending) == 0 {
 		return nil
 	}

@@ -80,6 +80,9 @@ spec:
                     default: 24h
                     description: horizon is how far into the future to predict passes.
                     type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration such as 30s, 5m or 1h30m
+                      rule: type(duration(self)) == google.protobuf.Duration
                   minElevation:
                     default: "10"
                     description: |-
@@ -151,8 +154,10 @@ spec:
                     description: |-
                       refreshInterval is how often to re-fetch GP data.
                       CelesTrak updates every 2 hours; setting this below 2h wastes bandwidth.
-                    format: duration
                     type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration such as 30s, 5m or 1h30m
+                      rule: type(duration(self)) == google.protobuf.Duration
                   type:
                     description: 'type is the source type. Supported: "CelesTrak",
                       "SpaceTrack".'

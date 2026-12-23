@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The API server now rejects duration values the manager cannot read.** `healthCheckInterval`,
+  `horizon`, `refreshInterval`, `queryTimeout`, `maxLatencyBudget`, `switchbackDelay` and
+  `minTerrestrialDwell` accepted strings such as `1d`. One such object anywhere in the cluster
+  stopped the manager from syncing its cache. Upgrading the CRDs does not clean stored objects: fix
+  or delete any that hold such a value.
 - **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
   whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
   after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
@@ -491,6 +496,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `manager.env` entry now keeps its `valueFrom`.** The chart rendered only `value`, so a reference
+  to a Secret, ConfigMap or field became an empty variable, with no error. v0.1.0 to v0.7.0 are
+  affected. Values that set both a non-empty `value` and `valueFrom` for one entry now fail to apply.
+- **The Helm chart can start the released image.** It set `command: /manager`, but images built by
+  `ko` have the binary at `/ko-app/cmd`, so the pod crash-looped. The chart and `config/manager` now
+  use the image's entrypoint. Charts v0.1.0 to v0.7.0 are affected; with them, remove `command` from
+  the Deployment after installing.
+- **No pass window is published past the point where a satellite stops propagating.** SGP4 can
+  return positions again hours after it reports decay, and those were listed as passes. A failure that
+  happened before the prediction starts is still not looked for.
+- **A long upstream error no longer blocks an object's status.** A condition message over 32768
+  characters, for example from a Prometheus error, made the API server refuse the whole status
+  write. Messages are now cut to fit.
+- **Element sets with an orbit angle over 360 degrees are dropped.** The SGP4 library does not
+  reduce angles, so an absurd value left the satellite standing still.
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.

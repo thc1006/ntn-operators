@@ -1,3 +1,2 @@
-# Base pinned by digest so `ko build` yields a reproducible runtime; keep in sync with the Dockerfile
-# FROM and test-chart.yml's HA heredoc — a digest bump moves all three together.
+# Digest-pinned for reproducible builds; keep in sync with the Dockerfile FROM.
 defaultBaseImage: gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
