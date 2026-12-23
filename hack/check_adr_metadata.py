@@ -2,7 +2,7 @@
 """Validate ADR front matter and unique numbers.
 
 Usage:
-    python checks/check_adr_metadata.py docs/adr
+    python hack/check_adr_metadata.py docs/adr
 """
 
 from __future__ import annotations

@@ -17,7 +17,7 @@ Every ADR must contain YAML front matter with:
 - `implementation`;
 - `tracking`.
 
-`checks/check_adr_metadata.py` rejects duplicate numbers and malformed status.
+`hack/check_adr_metadata.py` rejects duplicate numbers and malformed status.
 
 ## Required content
 
