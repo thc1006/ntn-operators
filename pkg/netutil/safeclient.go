@@ -212,8 +212,7 @@ func safeDialContext(
 	}
 }
 
-// MaxResponseHeaderBytes replaces net/http's 10 MiB default, which one server can turn
-// into ten times as much heap, more than the manager's memory limit.
+// net/http's 10 MiB default lets one reply outgrow the manager's memory limit.
 const MaxResponseHeaderBytes = 64 << 10
 
 // NewSafeHTTPClient creates an HTTP client that rejects connections to
