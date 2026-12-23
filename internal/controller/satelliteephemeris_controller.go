@@ -917,7 +917,9 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 	case cacheServeNone:
 	}
 
-	if v, ok := r.fetchHold.Load(req.NamespacedName); ok {
+	// A cache restored since the failure has its own backoff, and must keep being propagated.
+	_, cached := r.matchingCache(req.NamespacedName, eph)
+	if v, ok := r.fetchHold.Load(req.NamespacedName); ok && !cached {
 		if h := v.(heldFetch); h.uid == eph.UID && h.generation == eph.Generation && now.Before(h.until) {
 			return ommFetchOutcome{}, &ctrl.Result{RequeueAfter: h.until.Sub(now)}, nil
 		}

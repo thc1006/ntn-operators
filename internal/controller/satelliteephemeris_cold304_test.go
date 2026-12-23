@@ -103,5 +103,14 @@ var _ = Describe("a refused fetch with no cache", func() {
 		eph.Spec.Source.RefreshInterval = metav1.Duration{Duration: 6 * time.Hour}
 		Expect(k8sClient.Update(ctx, eph)).To(Succeed())
 		Expect(run()).To(BeEquivalentTo(3))
+
+		// A cache that turns up during the hold is served, stale or not.
+		r.ommCache.Store(key, cachedFetch{
+			result:   ephemeris.GPFetchResult{SatelliteCount: 1, FetchedAt: now.Add(-24 * time.Hour)},
+			fetchKey: fetchInputKey(eph.Spec), uid: eph.UID,
+		})
+		Expect(run()).To(BeEquivalentTo(4))
+		Expect(k8sClient.Get(ctx, key, eph)).To(Succeed())
+		Expect(eph.Status.SatelliteCount).To(Equal(1))
 	})
 })
