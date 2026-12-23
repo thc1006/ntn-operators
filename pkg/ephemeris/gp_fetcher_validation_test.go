@@ -131,12 +131,13 @@ func TestParseValidOMMs_QuotedNumbers(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("quoted = %+v, bare = %+v", got, want)
 	}
-	if v := reflect.ValueOf(want[0]); v.FieldByName("MeanMotionDDot").IsZero() || v.FieldByName("RevAtEpoch").IsZero() {
-		t.Fatalf("numeric fields were not decoded: %+v", want[0])
+	// The library's decoder reads the bare form; a field missing from gpRecord would differ.
+	if ref, err := sgp4.ParseOMMs([]byte(bare)); err != nil || !reflect.DeepEqual(want, ref) {
+		t.Fatalf("got %+v, sgp4 reads %+v (%v)", want, ref, err)
 	}
 
-	bad := `[{"MEAN_MOTION":"fast"}]`
-	if _, err := ParseValidOMMs(logr.Discard(), strings.NewReader(bad)); err == nil {
-		t.Fatal("a non-numeric string must be an error")
+	bad := `[{"MEAN_MOTION":"` + strings.Repeat("x", 40_000) + `"}]`
+	if _, err := ParseValidOMMs(logr.Discard(), strings.NewReader(bad)); err == nil || len(err.Error()) > 200 {
+		t.Fatalf("want a short error for a non-numeric string, got %.300v", err)
 	}
 }

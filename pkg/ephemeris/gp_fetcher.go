@@ -370,6 +370,14 @@ func (r *gpRecord) omm() sgp4.OMM {
 	return o
 }
 
+// The value is cut short: the error ends up in a size-limited condition message.
+func numberError(err error, b []byte) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("not a number: %.32q", b)
+}
+
 type flexFloat float64
 
 func (f *flexFloat) UnmarshalJSON(b []byte) error {
@@ -378,7 +386,7 @@ func (f *flexFloat) UnmarshalJSON(b []byte) error {
 	}
 	v, err := strconv.ParseFloat(string(bytes.Trim(b, `"`)), 64)
 	*f = flexFloat(v)
-	return err
+	return numberError(err, b)
 }
 
 type flexInt int
@@ -389,7 +397,7 @@ func (n *flexInt) UnmarshalJSON(b []byte) error {
 	}
 	v, err := strconv.Atoi(string(bytes.Trim(b, `"`)))
 	*n = flexInt(v)
-	return err
+	return numberError(err, b)
 }
 
 // filterValidOMMs returns the element sets whose orbital elements are finite and physically in range,
