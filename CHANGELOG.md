@@ -477,6 +477,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **No pass window is published past the point where a satellite stops propagating.** SGP4 can
+  return positions again hours after it reports decay, and those were listed as passes. A failure that
+  happened before the prediction starts is still not looked for.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 
