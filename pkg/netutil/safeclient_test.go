@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -395,4 +396,20 @@ func containsStr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestNewSafeHTTPClient_RefusesLargeHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Fill", strings.Repeat("a", 2*MaxResponseHeaderBytes))
+	}))
+	defer srv.Close()
+
+	client := NewSafeHTTPClient(5*time.Second, WithPrivateHostAllowlist(ParseEndpointAllowlist("127.0.0.1")))
+	resp, err := client.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "response headers exceeded") {
+		t.Fatalf("Get error = %v, want the header limit", err)
+	}
 }

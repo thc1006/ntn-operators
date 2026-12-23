@@ -32,6 +32,7 @@ import (
 	"github.com/coder/websocket"
 
 	ntnv1alpha1 "github.com/thc1006/ntn-operators/api/v1alpha1"
+	"github.com/thc1006/ntn-operators/pkg/netutil"
 	"github.com/thc1006/ntn-operators/pkg/provider"
 )
 
@@ -659,5 +660,20 @@ func TestProviderPushRuntimeUpdate_UnreachableIsRetryable(t *testing.T) {
 	var we *wsError
 	if !errors.As(err, &we) || we.retryPolicy() != wsRetryTight {
 		t.Fatalf("expected a tight-retry wsError (wsUnreachable), got %v", err)
+	}
+}
+
+func TestPushNTNConfigUpdate_RefusesLargeHandshakeHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Fill", strings.Repeat("a", 2*netutil.MaxResponseHeaderBytes))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	env, _ := buildNTNConfigUpdate(ecefRuntimeUpdate())
+	target := provider.ResolvedRemoteControl{Endpoint: strings.TrimPrefix(srv.URL, "http://")}
+	err := pushNTNConfigUpdate(context.Background(), target, env)
+	if err == nil || !strings.Contains(err.Error(), "response headers exceeded") {
+		t.Fatalf("push error = %v, want the header limit", err)
 	}
 }

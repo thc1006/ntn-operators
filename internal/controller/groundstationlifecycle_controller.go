@@ -89,7 +89,7 @@ type GroundStationLifecycleReconciler struct {
 	Now                     func() time.Time // injectable clock; nil defaults to time.Now
 }
 
-// +kubebuilder:rbac:groups=ntn.operators.dev,resources=groundstationlifecycles,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=ntn.operators.dev,resources=groundstationlifecycles,verbs=get;list;watch
 // +kubebuilder:rbac:groups=ntn.operators.dev,resources=groundstationlifecycles/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ntn.operators.dev,resources=groundstationlifecycles/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
@@ -196,10 +196,14 @@ func (r *GroundStationLifecycleReconciler) Reconcile(ctx context.Context, req ct
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
-// healthCheckInterval returns the configured interval or 30s default.
+// minHealthCheckInterval keeps one resource from driving a request loop against its endpoint.
+const minHealthCheckInterval = 5 * time.Second
+
+// healthCheckInterval returns the configured interval, at least minHealthCheckInterval,
+// or 30s when unset.
 func (r *GroundStationLifecycleReconciler) healthCheckInterval(gs *ntnv1alpha1.GroundStationLifecycle) time.Duration {
 	if gs.Spec.Monitoring != nil && gs.Spec.Monitoring.HealthCheckInterval.Duration > 0 {
-		return gs.Spec.Monitoring.HealthCheckInterval.Duration
+		return max(gs.Spec.Monitoring.HealthCheckInterval.Duration, minHealthCheckInterval)
 	}
 	return 30 * time.Second
 }

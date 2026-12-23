@@ -9,11 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **The chart now installs the credential admission policy by default (#251).** Writing an
-  NTNCellConfig with `remoteControl.tls.secretName` requires `get` on that Secret. On upgrade, an
-  author without it, including a GitOps account, has its next write refused. Set
-  `credentialRefPolicy.validationActions` to `[Warn, Audit]` to find them first.
+- **The chart now installs the credential admission policy by default, with `[Warn, Audit]` (#251).**
+  Writing an NTNCellConfig with `remoteControl.tls.secretName` without `get` on that Secret still
+  succeeds, with a warning and an audit annotation. Set `credentialRefPolicy.validationActions` to
+  `[Deny]` to refuse it; set that explicitly if you relied on the default of an unreleased chart.
   `helm upgrade --reuse-values` keeps the policy off; use `--reset-then-reuse-values`.
+- **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
+  whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
+  after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
+- **Outbound clients accept at most 64 KiB of response headers.** net/http allows 10 MiB by default,
+  and 9 MiB of headers allocated 109 MiB in a test, against a 128Mi limit. This covers orbit data,
+  health checks, Prometheus queries and the gNB handshake.
+- **A positive `monitoring.healthCheckInterval` below 5s is treated as 5s.** Any positive value was taken, so
+  one GroundStationLifecycle could make the operator call its endpoint without pause.
+- **The operator's ClusterRole drops verbs it never used.** It could create, delete and patch all
+  four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
+  NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants
+  get, create and update on Leases.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
@@ -191,7 +203,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`NTNConfigApplyNotReady`** (`== 0` for 15m) and a runbook section keyed by the `ConfigApplied`
   reason ship with it. Keyed `namespace`+`config` like `ephemeris_push_ready`, deliberately without
   the counter's `provider` label so a provider-type edit cannot strand a stale series at 0.
-- **Opt-in `ValidatingAdmissionPolicy` closing the `remoteControl.tls` confused deputy (#251).** The
+- **A `ValidatingAdmissionPolicy` for the `remoteControl.tls` confused deputy (#251).** The
   operator reads the Secret named by `spec.provider.remoteControl.tls.secretName` with its own
   cluster-wide `secrets get` and presents it to a CR-author-controlled endpoint, so a principal
   holding only `ntncellconfig-editor-role` — which grants NTNCellConfig write but **no** `secrets
@@ -204,9 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   authorizer library, so there is no webhook, no serving certificate, and **no new operator RBAC**
   (the API server performs the check). Verified end-to-end on a live 1.36.3 cluster with the shipped
   artifact: an unprivileged tenant is refused on CREATE and on UPDATE, is allowed once granted `get`,
-  and a plaintext push is never gated. **Off by default** (`credentialRefPolicy.enable=false`) —
-  enabling it is a real tightening, and stored objects are only re-checked on their next write, so
-  start with `validationActions: [Warn, Audit]`.
+  and a plaintext push is never gated. Stored objects are only re-checked on their next write.
 
 - **Durable conditional-GET validators for the OMM cache (polite restart/failover refetch).** The
   CelesTrak fetcher already used an in-memory `If-None-Match` conditional GET, but the ETag was lost on
@@ -312,6 +322,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an overly broad domain cookie. Mutation-tested.
 
 ### Changed
+
+- Updated `grpc`, OpenTelemetry, `go-openapi` and `cel-go` past the advisories that have a fixed version, including ones listed only on the upstream repositories.
 
 - **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
   3.22.2 installed keeps client-side apply; a new install uses server-side apply. Helm 3 still reads
@@ -482,6 +494,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
+  crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
+  or reported them an hour late that day. Prediction now runs in UTC.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 

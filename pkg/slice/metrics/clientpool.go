@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -111,11 +112,12 @@ func (p *ClientPool) Get(endpoint string) (QueryClient, error) {
 // transport, so the SSRF-safe client from WithSafeClient governs every dial;
 // nil falls back to the library default transport.
 func buildPromClient(endpoint string, httpClient *http.Client) (QueryClient, error) {
-	cfg := promapi.Config{Address: endpoint}
+	client := http.Client{Transport: promapi.DefaultRoundTripper}
 	if httpClient != nil {
-		cfg.Client = httpClient
+		client = *httpClient
 	}
-	api, err := promapi.NewClient(cfg)
+	client.Transport = cappedTransport{client.Transport}
+	api, err := promapi.NewClient(promapi.Config{Address: endpoint, Client: &client})
 	if err != nil {
 		return nil, err
 	}
@@ -132,4 +134,35 @@ type promClient struct {
 func (c *promClient) Query(ctx context.Context, q string, ts time.Time) (model.Value, error) {
 	v, _, _, err := c.api.Query(ctx, q, ts)
 	return v, netutil.RedactURLError(err)
+}
+
+// client_golang buffers the whole reply, and one sample never needs 1 MiB.
+const maxResponseBytes = 1 << 20
+
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
+
+type cappedTransport struct{ next http.RoundTripper }
+
+func (t cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &cappedBody{ReadCloser: resp.Body, left: maxResponseBytes + 1}
+	return resp, nil
+}
+
+// cappedBody counts decompressed bytes, since the transport has undone gzip by here.
+type cappedBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	if b.left == 0 {
+		return n, errResponseTooLarge
+	}
+	return n, err
 }

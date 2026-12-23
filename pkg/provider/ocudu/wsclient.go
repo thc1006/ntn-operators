@@ -28,6 +28,7 @@ import (
 	"github.com/coder/websocket"
 
 	ntnv1alpha1 "github.com/thc1006/ntn-operators/api/v1alpha1"
+	"github.com/thc1006/ntn-operators/pkg/netutil"
 	"github.com/thc1006/ntn-operators/pkg/provider"
 )
 
@@ -388,7 +389,7 @@ func pushNTNConfigUpdate(
 	// Proxy=ProxyFromEnvironment: the gNB endpoint is operator-authored, so routing the push through
 	// HTTP(S)_PROXY would be proxy-amplified SSRF — a CR could reach proxy-only networks the Pod cannot
 	// and make the NetworkPolicy-visible peer the proxy, not the gNB. A fresh Transport has Proxy=nil.
-	transport := &http.Transport{}
+	transport := &http.Transport{MaxResponseHeaderBytes: netutil.MaxResponseHeaderBytes}
 	dialOpts := &websocket.DialOptions{
 		HTTPClient: &http.Client{
 			Transport: transport,

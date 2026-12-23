@@ -241,6 +241,11 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 # $(go env GOPATH)/bin; ensure that directory is on your PATH.
 KPT ?= kpt
 KPT_VERSION ?= cli/v1.1.1
+# From that release's checksums.txt; change them with KPT_VERSION.
+KPT_SHA256_linux_amd64 ?= 920dbc548f49200d28932fa0e0a7bfc820179546797c22e55cddda5b04a27883
+KPT_SHA256_linux_arm64 ?= 84fdec621bb27ff6ff2e2f8d8f314fd31d8ec05e9b5b4ec4af855985cd58e6db
+KPT_SHA256_darwin_amd64 ?= 9bbe00fa8f1e6eb3ab0cccdc062d1ee373ff91589067e691401dcfd7e0c0f927
+KPT_SHA256_darwin_arm64 ?= d191db3be0928c5c52f50c9e391d510aefe06e44fe1823e283d0d03a91e1e440
 NEPHIO_PKGS := nephio/packages/ntn-operators-crds nephio/packages/ntn-workloads-sample
 # kpt accepts only docker, podman and nerdctl here; any other CONTAINER_TOOL, such as "sudo docker", means docker.
 KRM_FN_RUNTIME ?= $(or $(firstword $(filter podman nerdctl,$(notdir $(CONTAINER_TOOL)))),docker)
@@ -265,6 +270,12 @@ nephio-install-tools: ## Install kpt $(KPT_VERSION) (Linux/macOS) into $(GOPATH)
 	URL="https://github.com/kptdev/kpt/releases/download/$(KPT_VERSION)/kpt_$${OS}_$${ARCH}"; \
 	echo "Downloading kpt $(KPT_VERSION) from $${URL}"; \
 	curl -fsSL -o "$${BIN_DIR}/kpt.download" "$${URL}"; \
+	case "$${OS}_$${ARCH}" in \
+	  linux_amd64) SUM=$(KPT_SHA256_linux_amd64) ;; linux_arm64) SUM=$(KPT_SHA256_linux_arm64) ;; \
+	  darwin_amd64) SUM=$(KPT_SHA256_darwin_amd64) ;; darwin_arm64) SUM=$(KPT_SHA256_darwin_arm64) ;; \
+	  *) echo "no kpt checksum for $${OS}_$${ARCH}"; exit 1 ;; esac; \
+	if command -v sha256sum >/dev/null 2>&1; then SHA="sha256sum"; else SHA="shasum -a 256"; fi; \
+	echo "$${SUM}  $${BIN_DIR}/kpt.download" | $${SHA} -c - || { rm -f "$${BIN_DIR}/kpt.download"; exit 1; }; \
 	mv "$${BIN_DIR}/kpt.download" "$${BIN_DIR}/kpt"; \
 	chmod +x "$${BIN_DIR}/kpt"; \
 	echo "Installed $${BIN_DIR}/kpt ($$("$${BIN_DIR}/kpt" version 2>/dev/null | head -1))"; \
@@ -401,6 +412,12 @@ CRDOC ?= $(LOCALBIN)/crdoc
 docs: ## Generate API reference documentation from CRDs.
 	@command -v $(CRDOC) >/dev/null 2>&1 || GOBIN="$(LOCALBIN)" go install fybrik.io/crdoc@v0.6.4
 	$(CRDOC) --resources config/crd/bases --output docs/api-reference.md
+
+##@ Security
+
+.PHONY: vuln-scan
+vuln-scan: ## Scan the tree and the latest released image for known vulnerabilities.
+	CONTAINER_TOOL=$(CONTAINER_TOOL) hack/vuln-scan.sh
 
 ##@ ko Build
 
