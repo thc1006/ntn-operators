@@ -569,5 +569,5 @@ out who wrote it before deleting it.
 
 - [`e2e-prometheus-metrics.md`](e2e-prometheus-metrics.md) — wiring an NTNSlice
   to a live Prometheus metrics source end-to-end.
-- Rollback and upgrade procedure: [`../../RELEASING.md`](../../RELEASING.md)
+- Rollback and upgrade procedure: [`../RELEASING.md`](../RELEASING.md)
   (§ Rollback) and the [CHANGELOG](../../CHANGELOG.md) Upgrade notes.

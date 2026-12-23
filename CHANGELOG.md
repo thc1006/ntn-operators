@@ -910,7 +910,7 @@ Backward-incompatible in two ways — read the Upgrade notes before upgrading.
   before upgrading.
 - **CRDs upgrade separately on Option A (`--set crd.enable=false`).** Run `make install`
   at the new tag **before** `helm upgrade`, or the new operator runs against the old
-  CRD schema. See [RELEASING.md](RELEASING.md) § Rollback.
+  CRD schema. See [RELEASING.md](docs/RELEASING.md) § Rollback.
 
 ### Added
 
@@ -988,7 +988,7 @@ re-tagged as the stable release. The full v0.5.0 → 0.6.0 delta is in the
   install` at the new tag **before** `helm upgrade`, or the new operator runs
   against v0.5.0 CRDs and the runtime NTN push silently no-ops (the apiserver
   drops the fields the old schema lacks). See the README "Upgrading (CRD skew)"
-  note. Rollback guidance: [RELEASING.md](RELEASING.md) § Rollback.
+  note. Rollback guidance: [RELEASING.md](docs/RELEASING.md) § Rollback.
 - **Breaking: `siWindowPosition` minimum raised 0 → 2.** SIB19 must be scheduled
   after the SIB2 the emitter always adds, so `spec.cellOverrides.sibSchedule.siWindowPosition`
   now validates as `>= 2` (default 2). NTNCellConfigs authored under ≤ v0.5.0
