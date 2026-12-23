@@ -205,6 +205,8 @@ jobs:
           grep -q "authorizer.group('').resource('secrets')" <<<"$on" || { echo "FAIL: the authorizer check is missing — the policy would authorize nothing"; exit 1; }
           grep -q "check('get').allowed()" <<<"$on" || { echo "FAIL: the authorizer check does not assert 'get' is allowed"; exit 1; }
           grep -q 'failurePolicy: Fail' <<<"$on" || { echo "FAIL: failurePolicy must default to Fail"; exit 1; }
+          actions=$(grep -A2 'validationActions:' <<<"$on" | tr -d ' \n')
+          [ "$actions" = "validationActions:-Warn-Audit" ] || { echo "FAIL: default actions are '$actions'"; exit 1; }
           echo "credential-ref policy OK (on by default; API-server-accepted, authorizer check present)"
 
       # #230 item 1: the active-passive HA topology the design relies on was never asserted structurally.

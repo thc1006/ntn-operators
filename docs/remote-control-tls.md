@@ -54,7 +54,7 @@ The label is an **opt-in by the Secret's owner**, not an authorization boundary:
 NTNCellConfig in the namespace may reference any labelled Secret. See
 [ADR-0009](adr/0009-remote-control-credential-boundary.md) for the boundary, the
 admin endpoint allow-list (`--remote-control-allowed-endpoint-hosts`) and the chart's
-admission policy (`credentialRefPolicy.enable`, on by default).
+admission policy (`credentialRefPolicy.enable`), which warns by default and refuses with `[Deny]`.
 
 ## Certificates
 
