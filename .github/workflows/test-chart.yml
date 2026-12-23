@@ -183,22 +183,17 @@ jobs:
           { [ -n "$lease" ] && [ "$lease" -le 15 ]; } || { echo "FAIL: leaderLeaseDuration='$lease's exceeds the pinned 15s HA failover budget"; exit 1; }
           echo "leaderLeaseDuration=${lease}s (<= 15s HA budget) OK"
 
-      # #251 / ADR-0009: the credential-reference admission policy must be OFF by default (turning
-      # it on is a real tightening) and, when on, must carry the authorizer check that IS the
-      # boundary. A render that silently dropped the authorizer expression would look installed
-      # while authorizing nothing, so assert the expression itself, not just the object count.
-      - name: Verify credential-ref admission policy (default off, authorizer present when on)
+      # #251 / ADR-0009: the policy is on by default and must carry the authorizer check that IS
+      # the boundary. A render that dropped it would look installed while authorizing nothing.
+      - name: Verify credential-ref admission policy (default on, authorizer present)
         run: |
           set -euo pipefail
           H=./bin/helm
-          # Default render must contain NO policy. Render first so a helm failure aborts here, instead of
-          # being swallowed by `|| true` and misread as "0 policies = correctly off"; only grep's no-match
-          # (exit 1) is tolerated.
-          default_render=$("$H" template t ./dist/chart)
-          off=$(grep -c '^kind: ValidatingAdmissionPolicy' <<<"$default_render" || :)
-          [ "$off" = "0" ] || { echo "FAIL: credentialRefPolicy must be opt-in; default render produced $off policies"; exit 1; }
-          on=$("$H" template t ./dist/chart --set credentialRefPolicy.enable=true \
-                 -s templates/admission/credential-ref-policy.yaml)
+          # Render first so a helm failure aborts here; only grep's no-match (exit 1) is tolerated.
+          off_render=$("$H" template t ./dist/chart --set credentialRefPolicy.enable=false)
+          off=$(grep -c '^kind: ValidatingAdmissionPolicy' <<<"$off_render" || :)
+          [ "$off" = "0" ] || { echo "FAIL: enable=false still rendered $off policies"; exit 1; }
+          on=$("$H" template t ./dist/chart -s templates/admission/credential-ref-policy.yaml)
           # (a) the live API server must ACCEPT the enabled policy (server-side dry-run) — this proves the CEL
           # compiles and the schema/binding are valid on this Kubernetes, not merely that the text is present.
           # The NetworkPolicy step already dry-runs; the admission policy IS the #251/ADR-0009 boundary and must too.
@@ -210,7 +205,7 @@ jobs:
           grep -q "authorizer.group('').resource('secrets')" <<<"$on" || { echo "FAIL: the authorizer check is missing — the policy would authorize nothing"; exit 1; }
           grep -q "check('get').allowed()" <<<"$on" || { echo "FAIL: the authorizer check does not assert 'get' is allowed"; exit 1; }
           grep -q 'failurePolicy: Fail' <<<"$on" || { echo "FAIL: failurePolicy must default to Fail"; exit 1; }
-          echo "credential-ref policy OK (off by default; API-server-accepted + authorizer check present when enabled)"
+          echo "credential-ref policy OK (on by default; API-server-accepted, authorizer check present)"
 
       # #230 item 1: the active-passive HA topology the design relies on was never asserted structurally.
       # A drift that dropped the soft anti-affinity, changed the default replica count, misaligned the PDB

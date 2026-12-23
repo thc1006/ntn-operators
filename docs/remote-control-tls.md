@@ -52,9 +52,9 @@ kubectl -n <ns> label secret gnb-remote-control-cred \
 
 The label is an **opt-in by the Secret's owner**, not an authorization boundary: any
 NTNCellConfig in the namespace may reference any labelled Secret. See
-[ADR-0009](adr/0009-remote-control-credential-confused-deputy.md) for the boundary, the
-admin endpoint allow-list (`--remote-control-allowed-endpoint-hosts`) and the opt-in
-admission policy (`credentialRefPolicy.enable`).
+[ADR-0009](adr/0009-remote-control-credential-boundary.md) for the boundary, the
+admin endpoint allow-list (`--remote-control-allowed-endpoint-hosts`) and the chart's
+admission policy (`credentialRefPolicy.enable`, on by default).
 
 ## Certificates
 

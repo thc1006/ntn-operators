@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The chart now installs the credential admission policy by default (#251).** Writing an
+  NTNCellConfig with `remoteControl.tls.secretName` requires `get` on that Secret. On upgrade, an
+  author without it, including a GitOps account, has its next write refused. Set
+  `credentialRefPolicy.validationActions` to `[Warn, Audit]` to find them first.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
