@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -59,5 +60,48 @@ var _ = Describe("a 304 for an object with no copy of the data", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, key, eph)).To(Succeed())
 		Expect(eph.Status.SatelliteCount).To(Equal(1))
+	})
+})
+
+var _ = Describe("a refused fetch with no cache", func() {
+	It("waits for the refresh interval or a spec change", func() {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		defer server.Close()
+
+		eph := &ntnv1alpha1.SatelliteEphemeris{
+			ObjectMeta: metav1.ObjectMeta{Name: "refused-fetch", Namespace: "default"},
+			Spec: ntnv1alpha1.SatelliteEphemerisSpec{Source: ntnv1alpha1.EphemerisSource{
+				Type: "CelesTrak", URL: server.URL, RefreshInterval: metav1.Duration{Duration: 4 * time.Hour},
+			}},
+		}
+		Expect(k8sClient.Create(ctx, eph)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, eph))).To(Succeed()) })
+
+		now := time.Now()
+		r := &SatelliteEphemerisReconciler{
+			Client: k8sClient, Scheme: scheme.Scheme,
+			Fetcher: ephemeris.NewCelesTrakFetcher(server.Client()),
+			Now:     func() time.Time { return now },
+		}
+		key := client.ObjectKeyFromObject(eph)
+		run := func() int32 {
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			return requests.Load()
+		}
+
+		Expect(run()).To(BeEquivalentTo(1))
+		Expect(run()).To(BeEquivalentTo(1))
+		now = now.Add(5 * time.Hour)
+		Expect(run()).To(BeEquivalentTo(2))
+
+		Expect(k8sClient.Get(ctx, key, eph)).To(Succeed())
+		eph.Spec.Source.RefreshInterval = metav1.Duration{Duration: 6 * time.Hour}
+		Expect(k8sClient.Update(ctx, eph)).To(Succeed())
+		Expect(run()).To(BeEquivalentTo(3))
 	})
 })

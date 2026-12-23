@@ -94,6 +94,14 @@ type SatelliteEphemerisReconciler struct {
 	// CR deletion. In-memory only — a cold cache (e.g. after a restart) just forces
 	// one fetch on the next reconcile.
 	ommCache sync.Map
+	// fetchHold remembers, per object with no cache, a failed fetch that must not be retried yet.
+	fetchHold sync.Map
+}
+
+type heldFetch struct {
+	uid        types.UID
+	generation int64
+	until      time.Time
 }
 
 // now returns the injectable clock (r.Now) or time.Now() when unset.
@@ -223,6 +231,7 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 			ntnmetrics.OMMCacheRestoreTotal.DeletePartialMatch(prometheus.Labels{"namespace": req.Namespace, "ephemeris": req.Name})
 			ntnmetrics.OMMCacheRestoredAgeSeconds.DeletePartialMatch(prometheus.Labels{"namespace": req.Namespace, "ephemeris": req.Name})
 			r.ommCache.Delete(req.NamespacedName)
+			r.fetchHold.Delete(req.NamespacedName)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -906,6 +915,12 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 			cacheServeErr: c.lastFetchErr, serveReason: fetchFailServeReason(c.lastFetchErr),
 		}, nil, nil
 	case cacheServeNone:
+	}
+
+	if v, ok := r.fetchHold.Load(req.NamespacedName); ok {
+		if h := v.(heldFetch); h.uid == eph.UID && h.generation == eph.Generation && now.Before(h.until) {
+			return ommFetchOutcome{}, &ctrl.Result{RequeueAfter: h.until.Sub(now)}, nil
+		}
 	}
 
 	fetcher, fetcherErr := r.fetcherForSource(ctx, eph)
@@ -1886,6 +1901,13 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 		// No cache to serve: nothing to keep fresh, so the fetch backoff IS the reconcile
 		// cadence here (the wipe path) — unchanged.
 		res, err := r.handleFetchError(ctx, eph, fetchErr, effectiveInterval, clamp)
+		// Station health checks reconcile this object again well before RequeueAfter.
+		if err == nil && classifyFetchErrClass(fetchErr) != fetchErrTransient {
+			r.fetchHold.Store(req.NamespacedName, heldFetch{
+				uid: eph.UID, generation: eph.Generation,
+				until: r.now().Add(fetchRetryDelay(fetchErr, effectiveInterval, 1)),
+			})
+		}
 		return ommFetchOutcome{}, &res, err
 	}
 
@@ -1910,6 +1932,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	}
 
 	// A successful fetch clears the backoff.
+	r.fetchHold.Delete(req.NamespacedName)
 	r.ommCache.Store(req.NamespacedName, cachedFetch{result: result, fetchKey: fetchKey, uid: eph.UID})
 	// Persist the tracked last-good OMMs durably so a later cold process (restart / leader
 	// failover) can re-propagate through a sustained upstream outage. Best-effort; never fails

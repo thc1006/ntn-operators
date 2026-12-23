@@ -484,6 +484,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
+  or a failed login was sent again each time a station's health check woke the object. It now waits
+  for the refresh interval, or 15 minutes for a login.
 - **A new SatelliteEphemeris no longer reports zero satellites after a restart.** Restoring one
   object's cache also restored the HTTP validators for its URL, so another object on that URL got a
   304 and had no data to go with it. It now fetches the body.
