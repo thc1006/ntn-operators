@@ -466,6 +466,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
+  rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
+
 - **The OLM bundle now lets the operator authorize metrics scrapes (#421).** The CSV lacked `create`
   on `tokenreviews` and `subjectaccessreviews`, so an authenticated `GET /metrics` returned 500. The
   kustomize config and the Helm chart already granted both. Every release with a bundle, v0.4.0 to
