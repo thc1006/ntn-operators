@@ -152,6 +152,15 @@ jobs:
             grep -A1 -- '- name: DUP')
           [ "$env" = $'        - name: DUP\n          value: "b"' ] || { echo "FAIL: rendered $env"; exit 1; }
 
+      - name: Verify a manager.env entry keeps valueFrom
+        run: |
+          set -euo pipefail
+          env=$(./bin/helm template t ./dist/chart -s templates/manager/manager.yaml \
+            --set 'manager.env[0].name=REF' --set 'manager.env[0].valueFrom.secretKeyRef.name=s' \
+            --set 'manager.env[0].valueFrom.secretKeyRef.key=k' | grep -A4 -- '- name: REF')
+          [ "$env" = $'        - name: REF\n          valueFrom:\n            secretKeyRef:\n              key: k\n              name: s' ] ||
+            { echo "FAIL: rendered $env"; exit 1; }
+
       - name: Verify chart HA invariants (PDB replicas gate + shutdown grace)
         run: |
           set -euo pipefail
