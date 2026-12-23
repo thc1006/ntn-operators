@@ -12,7 +12,6 @@ rules:
   - delete
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
@@ -47,15 +46,19 @@ rules:
   - ntn.operators.dev
   resources:
   - groundstationlifecycles
-  - ntncellconfigs
-  - ntnslices
   - satelliteephemeris
   verbs:
-  - create
-  - delete
   - get
   - list
-  - patch
+  - watch
+- apiGroups:
+  - ntn.operators.dev
+  resources:
+  - ntncellconfigs
+  - ntnslices
+  verbs:
+  - get
+  - list
   - update
   - watch
 - apiGroups:

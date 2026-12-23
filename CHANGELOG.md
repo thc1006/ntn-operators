@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The operator's ClusterRole drops verbs it never used.** It could create, delete and patch all
+  four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
+  NTNSlice for their finalizers.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
