@@ -43,17 +43,30 @@ for source in tree image; do
   "linked_$source" | sort -u >"$tmp/modules"
   while read -r module version; do
     name=$(upstream_repo "$module")
-    [[ -n $name && -n $version ]] || continue
-    if ! gh api "repos/$name/security-advisories" --jq \
-      '.[] | .ghsa_id as $id | .severity as $sev | .vulnerabilities[] | [$id, $sev, .package.name, .patched_versions] | @tsv' \
-      >"$tmp/advisories" </dev/null 2>/dev/null; then
+    [[ -n $version ]] || continue
+    [[ -n $name ]] || { echo "$module" >>"$tmp/unmapped"; continue; }
+    # Not @tsv: read folds consecutive tabs, so an empty field would shift the rest.
+    if ! gh api --paginate "repos/$name/security-advisories?per_page=100" --jq \
+      '.[] | .ghsa_id as $id | .severity as $sev | .vulnerabilities[]
+       | [$id, $sev, .package.name, .patched_versions, .vulnerable_version_range]
+       | map(. // "") | join("\u001f")' >"$tmp/advisories" </dev/null 2>/dev/null; then
       echo "could not query $name" >>"$tmp/hits"
       continue
     fi
     have=${version#v}
-    while IFS=$'\t' read -r id severity package patched; do
+    dir=
+    while IFS=$'\x1f' read -r id severity package patched range; do
       # A repository may hold several modules; skip advisories that name another one.
-      [[ $package != *.*/* || $package == "$module" || $package == "$module"/* ]] || continue
+      if [[ $package == "$module"/* ]]; then
+        # A module's download leaves out the modules nested in it.
+        dir=${dir:-$(go mod download -json "$module@$version" </dev/null | sed -n 's/.*"Dir": "\(.*\)",$/\1/p')}
+        [[ -z $dir || -d $dir/${package#"$module"/} ]] || continue
+      elif [[ $package == *.*/* && $package != "$module" ]]; then
+        continue
+      fi
+      # Skip versions older than where the affected range starts, when it says.
+      low=$(grep -oE '>=? *v?[0-9]+\.[0-9]+\.[0-9]+' <<<"$range" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | head -1 || true)
+      [[ -z $low || $(printf '%s\n' "$have" "$low" | sort -V | head -1) == "$low" ]] || continue
       fixes=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$patched" || true)
       [[ -n $fixes ]] || continue
       # Prefer the fix on the release line in use.
@@ -64,6 +77,7 @@ for source in tree image; do
     done <"$tmp/advisories"
   done <"$tmp/modules"
 done
+[[ -s $tmp/unmapped ]] && echo "no repository mapped for: $(sort -u "$tmp/unmapped" | tr '\n' ' ')"
 # One line per advisory. Advisories with no fixed version are not listed.
 sort -u "$tmp/hits" | awk '$1 == "could" || !seen[$1, $2]++'
 [[ -s $tmp/hits ]] && status=1
