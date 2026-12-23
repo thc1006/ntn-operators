@@ -59,13 +59,17 @@ for source in tree image; do
       # A repository may hold several modules; skip advisories that name another one.
       if [[ $package == "$module"/* ]]; then
         # A module's download leaves out the modules nested in it.
-        dir=${dir:-$(go mod download -json "$module@$version" </dev/null | sed -n 's/.*"Dir": "\(.*\)",$/\1/p')}
-        [[ -z $dir || -d $dir/${package#"$module"/} ]] || continue
+        dir=${dir:-$(go mod download -json "$module@$version" </dev/null | sed -n 's/.*"Dir": "\(.*\)",$/\1/p' || true)}
+        # A comma means several names in one field, which no directory check covers.
+        [[ -z $dir || $package == *,* || -d $dir/${package#"$module"/} ]] || continue
       elif [[ $package == *.*/* && $package != "$module" ]]; then
         continue
       fi
       # Skip versions older than where the affected range starts, when it says.
       low=$(grep -oE '>=? *v?[0-9]+\.[0-9]+\.[0-9]+' <<<"$range" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | head -1 || true)
+      # A part with no lower bound covers every older version.
+      lows=${range//[^>]/} ups=${range//[^<]/}
+      [[ $range =~ ^\ *\> && ${#lows} -ge ${#ups} ]] || low=
       [[ -z $low || $(printf '%s\n' "$have" "$low" | sort -V | head -1) == "$low" ]] || continue
       fixes=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$patched" || true)
       [[ -n $fixes ]] || continue
