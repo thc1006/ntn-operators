@@ -14,13 +14,18 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 )
@@ -148,6 +153,143 @@ func graceFromCSV(b []byte) (*int64, error) {
 			found)
 	}
 	return grace, nil
+}
+
+// TestCSVPermissionsMatchConfigRBAC keeps the hand-written CSV in step with config/rbac.
+// OLM grants every rule in the CSV cluster-wide, so extra grants fail as well as missing ones.
+func TestCSVPermissionsMatchConfigRBAC(t *testing.T) {
+	b, err := os.ReadFile("../bundle/manifests/ntn-operators.clusterserviceversion.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type permissions []struct {
+		ServiceAccountName string              `json:"serviceAccountName"`
+		Rules              []rbacv1.PolicyRule `json:"rules"`
+	}
+	var csv struct {
+		Spec struct {
+			Install struct {
+				Spec struct {
+					ClusterPermissions permissions `json:"clusterPermissions"`
+					Permissions        permissions `json:"permissions"`
+					Deployments        []struct {
+						Spec appsv1.DeploymentSpec `json:"spec"`
+					} `json:"deployments"`
+				} `json:"spec"`
+			} `json:"install"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(b, &csv); err != nil {
+		t.Fatal(err)
+	}
+	spec := csv.Spec.Install.Spec
+	if len(spec.Deployments) != 1 {
+		t.Fatalf("CSV has %d deployments, want the manager only", len(spec.Deployments))
+	}
+	account := spec.Deployments[0].Spec.Template.Spec.ServiceAccountName
+	for _, p := range slices.Concat(spec.ClusterPermissions, spec.Permissions) {
+		if p.ServiceAccountName != account {
+			t.Errorf("CSV grants rules to %q, but the manager runs as %q", p.ServiceAccountName, account)
+		}
+	}
+	var clusterRules, namespacedRules []rbacv1.PolicyRule
+	for _, p := range spec.ClusterPermissions {
+		clusterRules = append(clusterRules, p.Rules...)
+	}
+	for _, p := range spec.Permissions {
+		namespacedRules = append(namespacedRules, p.Rules...)
+	}
+	clusterRoles, roles := managerRBAC(t)
+
+	// resourceNames would void a `create` rule, and no manager role uses either field.
+	for _, r := range clusterRules {
+		if len(r.ResourceNames)+len(r.NonResourceURLs) > 0 {
+			t.Errorf("CSV clusterPermissions rule with resourceNames or nonResourceURLs: %v", r)
+		}
+	}
+	if got := grants(clusterRules); !got.Equal(clusterRoles) {
+		t.Errorf("CSV clusterPermissions differ from the config/rbac ClusterRoles: missing %q, extra %q",
+			sets.List(clusterRoles.Difference(got)), sets.List(got.Difference(clusterRoles)))
+	}
+
+	leases := rbacv1.PolicyRule{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}}
+	createAny, useOwn := leases, leases
+	createAny.Verbs = []string{"create"}
+	useOwn.Verbs = []string{"get", "update"}
+	useOwn.ResourceNames = []string{newManagerOptions(nil, metricsserver.Options{}, "", true).LeaderElectionID}
+	if want := []rbacv1.PolicyRule{createAny, useOwn}; !reflect.DeepEqual(namespacedRules, want) {
+		t.Errorf("CSV permissions = %v, want %v", namespacedRules, want)
+	}
+
+	// Left out on purpose: Secret create (ADR 0014) and the Lease verbs leader election does not use.
+	omitted := sets.New("/secrets create", "coordination.k8s.io/leases delete", "coordination.k8s.io/leases list",
+		"coordination.k8s.io/leases patch", "coordination.k8s.io/leases watch")
+	if missing := roles.Difference(grants(slices.Concat(clusterRules, namespacedRules))); !missing.Equal(omitted) {
+		t.Errorf("config/rbac Role grants absent from the CSV = %q, want %q", sets.List(missing), sets.List(omitted))
+	}
+}
+
+// managerRBAC returns what config/rbac binds to the manager, split by binding scope.
+func managerRBAC(t *testing.T) (cluster, namespaced sets.Set[string]) {
+	t.Helper()
+	files, err := filepath.Glob("../config/rbac/*.y*ml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string][]rbacv1.PolicyRule{}
+	var bindings []rbacv1.RoleBinding
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for doc := range strings.SplitSeq(string(b), "\n---") {
+			var obj struct {
+				rbacv1.RoleBinding                     // a ClusterRoleBinding decodes into it too
+				Rules              []rbacv1.PolicyRule `json:"rules"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+				t.Fatalf("%s: %v", f, err)
+			}
+			switch obj.Kind {
+			case "Role", "ClusterRole":
+				rules[obj.Kind+"/"+obj.Name] = obj.Rules
+			case "RoleBinding", "ClusterRoleBinding":
+				bindings = append(bindings, obj.RoleBinding)
+			}
+		}
+	}
+	cluster, namespaced = sets.New[string](), sets.New[string]()
+	for _, binding := range bindings {
+		if !slices.ContainsFunc(binding.Subjects, func(s rbacv1.Subject) bool { return s.Name == "controller-manager" }) {
+			continue
+		}
+		bound, ok := rules[binding.RoleRef.Kind+"/"+binding.RoleRef.Name]
+		if !ok {
+			t.Fatalf("%s binds unknown %s %s", binding.Name, binding.RoleRef.Kind, binding.RoleRef.Name)
+		}
+		if binding.Kind == "ClusterRoleBinding" {
+			cluster = cluster.Union(grants(bound))
+		} else {
+			namespaced = namespaced.Union(grants(bound))
+		}
+	}
+	return cluster, namespaced
+}
+
+// grants flattens resource rules into "group/resource verb".
+func grants(rules []rbacv1.PolicyRule) sets.Set[string] {
+	s := sets.New[string]()
+	for _, r := range rules {
+		for _, group := range r.APIGroups {
+			for _, resource := range r.Resources {
+				for _, verb := range r.Verbs {
+					s.Insert(group + "/" + resource + " " + verb)
+				}
+			}
+		}
+	}
+	return s
 }
 
 // TestCacheSyncReadyCheck pins that /readyz fails until caches sync and passes after.

@@ -466,6 +466,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The OLM bundle now lets the operator authorize metrics scrapes (#421).** The CSV lacked `create`
+  on `tokenreviews` and `subjectaccessreviews`, so an authenticated `GET /metrics` returned 500. The
+  kustomize config and the Helm chart already granted both. Every release with a bundle, v0.4.0 to
+  v0.7.0, is affected; there, bind the built-in `system:auth-delegator` ClusterRole to the operator's
+  ServiceAccount. The bundle still ships no metrics Service, reader ClusterRole or alert rules.
+
 - **`confirmationSamples` no longer counts two reads of one Prometheus scrape as two samples (#411).**
   Prometheus stamps instant-query results with the query time, so every reconcile, including the ones
   that watch events trigger, counted as a new observation. Within a run of degraded samples, a sample
@@ -778,7 +784,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CSV supports only AllNamespaces, where OLM grants `permissions` cluster-wide, and cluster-wide
   `create` plus the existing `get` on Secrets would let the operator mint a token Secret for any
   ServiceAccount. Under OLM, create the Secret yourself (the runbook has the command); until then
-  persist counts `skipped_no_key` and `NTNOMMCachePersistFailing` fires. The Secret is created at
+  persist counts `skipped_no_key`. The bundle ships no alert rules, so `NTNOMMCachePersistFailing`
+  fires there only if you scrape the operator and load the rule yourself. The Secret is created at
   runtime, so `helm uninstall` leaves it behind. Deleting it makes the operator create a new key on
   its next start, and existing caches are refused (`refused_mac`, alerted) on cold reconciles until a
   fetch rewrites them. An empty `--omm-cache-key-secret` turns the durable cache off. Clusters that
