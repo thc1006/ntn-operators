@@ -448,6 +448,12 @@ var _ = Describe("GroundStationLifecycle Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(1 * time.Minute))
 		})
+
+		It("should not requeue faster than the floor", func() {
+			gs := &ntnv1alpha1.GroundStationLifecycle{}
+			gs.Spec.Monitoring = &ntnv1alpha1.MonitoringSpec{HealthCheckInterval: metav1.Duration{Duration: time.Millisecond}}
+			Expect(newReconciler(nil).healthCheckInterval(gs)).To(Equal(minHealthCheckInterval))
+		})
 	})
 
 	// --- CEL validation tests ---
