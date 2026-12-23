@@ -246,6 +246,16 @@ func (f *CelesTrakFetcher) SeedConditionalCache(url, etag, lastModified string) 
 // It uses conditional GET (If-None-Match) when a cached ETag exists.
 // Returns ErrRateLimited on HTTP 403 (CelesTrak bandwidth policy).
 func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult, error) {
+	// The entry is read once, so a 304 is answered with the body these validators came with.
+	return f.fetch(ctx, url, f.cache.get(url))
+}
+
+// FetchFull is Fetch without validators, for a caller with no data to pair with a 304.
+func (f *CelesTrakFetcher) FetchFull(ctx context.Context, url string) (GPFetchResult, error) {
+	return f.fetch(ctx, url, gpCacheEntry{})
+}
+
+func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCacheEntry) (GPFetchResult, error) {
 	log := logr.FromContextOrDiscard(ctx)
 	log.V(2).Info("fetching GP data", "url", url)
 	fetchStart := time.Now()
@@ -260,8 +270,6 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 	// still answers 304. Per RFC 9110 the origin evaluates If-None-Match first, so sending
 	// both is safe. Either header may come from a durable restore (SeedConditionalCache) so
 	// the FIRST fetch after a restart is conditional rather than a full re-download.
-	// The entry is read once, so a 304 is answered with the body these validators came with.
-	cached := f.cache.get(url)
 	if cached.etag != "" {
 		req.Header.Set("If-None-Match", cached.etag)
 	}

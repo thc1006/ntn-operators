@@ -526,6 +526,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
+- **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
+  or a failed login was sent again each time a station's health check woke the object. It is now
+  held for the refresh interval, or 15 minutes after a failed login.
+- **A new SatelliteEphemeris no longer reports zero satellites after a restart.** Restoring one
+  object's cache also restored the HTTP validators for its URL, so another object on that URL got a
+  304 and had no data to go with it. It now fetches the body.
 - **The `SpaceTrack` source can read Space-Track's responses.** Space-Track writes every number as a
   string and the parser accepted only bare numbers, so no response from the service parsed. All
   releases are affected.
