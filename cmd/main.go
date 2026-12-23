@@ -288,7 +288,7 @@ func main() {
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
-		Recorder:                mgr.GetEventRecorder("satelliteephemeris-controller"),
+		Recorder:                controller.BoundEventNotes(mgr.GetEventRecorder("satelliteephemeris-controller")),
 		Fetcher:                 ephemeris.NewCelesTrakFetcher(gpHTTPClient),
 		SpaceTrackFetcher:       spaceTrackFetcher,
 		SourceHostAllowlist:     ephemerisSourceAllowlist,
@@ -301,7 +301,7 @@ func main() {
 	if err := (&controller.GroundStationLifecycleReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
-		Recorder:                mgr.GetEventRecorder("groundstationlifecycle-controller"),
+		Recorder:                controller.BoundEventNotes(mgr.GetEventRecorder("groundstationlifecycle-controller")),
 		HTTPClient:              netutil.NewSafeHTTPClient(5 * time.Second),
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 	}).SetupWithManager(mgr); err != nil {
@@ -319,7 +319,7 @@ func main() {
 		Client:                    mgr.GetClient(),
 		APIReader:                 mgr.GetAPIReader(),
 		Scheme:                    mgr.GetScheme(),
-		Recorder:                  mgr.GetEventRecorder("ntncellconfig-controller"),
+		Recorder:                  controller.BoundEventNotes(mgr.GetEventRecorder("ntncellconfig-controller")),
 		Providers:                 providers,
 		MaxConcurrentReconciles:   maxConcurrentReconciles,
 		RemoteControlAllowedHosts: netutil.ParseEndpointAllowlist(remoteControlAllowedHosts),
@@ -343,7 +343,7 @@ func main() {
 	if err := (&controller.NTNSliceReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
-		Recorder:                mgr.GetEventRecorder("ntnslice-controller"),
+		Recorder:                controller.BoundEventNotes(mgr.GetEventRecorder("ntnslice-controller")),
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 		MinObservationInterval:  sliceMinObservationInterval,
 		ReaderProvider:          metricsProvider,
