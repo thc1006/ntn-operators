@@ -80,3 +80,21 @@ jobs:
       # Note: amd64-only scan, same as release.yml's build-scan. If
       # an arm64-specific base-layer CVE ever surfaces, this will
       # miss it. Per-platform scanning is a future enhancement.
+
+  # The job above scans main only. This one also covers the image users run.
+  released:
+    name: Released image and upstream advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make vuln-scan
