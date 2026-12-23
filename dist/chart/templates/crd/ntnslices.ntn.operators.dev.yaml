@@ -127,7 +127,6 @@ spec:
                       it; 30s–120s is a sane range relative to a LEO pass. A negative value would
                       silently disable the dwell (elapsed < negative is never true), so admission
                       bounds it to [0s, 24h].
-                    format: duration
                     type: string
                     x-kubernetes-validations:
                     - message: minTerrestrialDwell must be a non-negative duration
@@ -151,7 +150,6 @@ spec:
                       before switching back (prevents flapping). A negative value is meaningless
                       here, so admission bounds it to [0s, 24h] (24h is a fat-finger ceiling, far
                       above any LEO-pass-relative value).
-                    format: duration
                     type: string
                     x-kubernetes-validations:
                     - message: switchbackDelay must be a non-negative duration no
@@ -231,8 +229,10 @@ spec:
                           PromQL fetch; the controller issues up to three fetches per
                           reconcile (one per metric), so the upper bound for a Read is
                           roughly 3x this value. Defaults to 2s when unset.
-                        format: duration
                         type: string
+                        x-kubernetes-validations:
+                        - message: must be a duration such as 30s, 5m or 1h30m
+                          rule: type(duration(self)) == google.protobuf.Duration
                     required:
                     - endpoint
                     - queries
@@ -260,8 +260,10 @@ spec:
                     description: |-
                       maxLatencyBudget is the maximum acceptable latency including
                       satellite propagation delay.
-                    format: duration
                     type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration such as 30s, 5m or 1h30m
+                      rule: type(duration(self)) == google.protobuf.Duration
                   satelliteQCI:
                     default: best-effort
                     description: satelliteQCI is the QoS class for the satellite path.

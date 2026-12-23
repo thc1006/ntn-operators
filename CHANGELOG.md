@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The API server now rejects duration values the manager cannot read.** `healthCheckInterval`,
+  `horizon`, `refreshInterval`, `queryTimeout`, `maxLatencyBudget`, `switchbackDelay` and
+  `minTerrestrialDwell` accepted strings such as `1d`. One such object anywhere in the cluster
+  stopped the manager from syncing its cache. Upgrading the CRDs does not clean stored objects: fix
+  or delete any that hold such a value.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
