@@ -135,6 +135,13 @@ spec:
             - apiGroups: [ntn.operators.dev]
               resources: [groundstationlifecycles/status, ntncellconfigs/status, ntnslices/status, satelliteephemeris/status]
               verbs: [get, patch, update]
+            # The metrics endpoint authenticates and authorizes each scrape with these.
+            - apiGroups: [authentication.k8s.io]
+              resources: [tokenreviews]
+              verbs: [create]
+            - apiGroups: [authorization.k8s.io]
+              resources: [subjectaccessreviews]
+              verbs: [create]
           serviceAccountName: ntn-operators-controller-manager
       permissions:
         - rules:
