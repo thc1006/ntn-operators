@@ -76,7 +76,13 @@ spec:
         {{- range .Values.manager.env }}
         {{- if not (hasKey ($.Values.manager.envOverrides | default dict) .name) }}
         - name: {{ .name }}
+          {{- with .valueFrom }}
+          valueFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if or (hasKey . "value") (not .valueFrom) }}
           value: {{ .value | quote }}
+          {{- end }}
         {{- end }}
         {{- end }}
         {{- range $key, $value := .Values.manager.envOverrides }}
