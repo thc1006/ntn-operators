@@ -308,6 +308,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated `grpc`, OpenTelemetry, `go-openapi` and `cel-go` past the advisories that have a fixed version, including ones listed only on the upstream repositories.
+
 - **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
   3.22.2 installed keeps client-side apply; a new install uses server-side apply. Helm 3 still reads
   the packaged chart.
