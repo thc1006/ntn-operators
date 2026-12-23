@@ -776,6 +776,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lockstep with the runtime parse (the `trigger_cel_test` agreement corpus now covers `1e9999`)
   (#220 C4).
 
+- **The CSV no longer sets `spec.skipRange` (#423).** `ClusterServiceVersion` has no such field, so a
+  server-side apply rejected the file. Upgrade edges come from version order, as they already did for
+  the published bundles.
+
 ### Upgrade notes
 
 - **The durable OMM cache needs a key Secret.** The operator keeps an HMAC key in a Secret in its own
