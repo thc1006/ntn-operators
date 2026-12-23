@@ -1055,6 +1055,19 @@ func parseOMMEpoch(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// predictable drops element sets whose epoch is unreadable, in the future, or older than the
+// first satellite. SGP4 returns nonsense for them. Merely stale sets stay.
+func predictable(now time.Time, omms []sgp4.OMM) []sgp4.OMM {
+	bad := func(o sgp4.OMM) bool {
+		t, ok := parseOMMEpoch(o.EpochStr)
+		return !ok || t.Year() < 1957 || sourceEpochPlausible(now, t) != nil
+	}
+	if !slices.ContainsFunc(omms, bad) {
+		return omms // the usual case: no copy of a large set
+	}
+	return slices.DeleteFunc(slices.Clone(omms), bad)
+}
+
 // reportEphemerisEpochStale sets the EphemerisEpochStale condition: True when one
 // or more propagated satellites' element-set epoch is older than maxEpochAge, so
 // the pushed ECEF is derived from stale elements and drifting (I-17). Condition-
@@ -1612,7 +1625,7 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	// Run pass prediction from the CURRENT time, not fetchResult.FetchedAt: pass windows
 	// are "upcoming contact opportunities", and on a cached serve FetchedAt can be up to
 	// effectiveInterval (2–24h) in the past, which would start the window stale (#200-C3).
-	passes, err := ephemeris.PredictPasses(ctx, fetchResult.OMMs, stations, minEl, horizon, noradFilter, now)
+	passes, err := ephemeris.PredictPasses(ctx, predictable(now, fetchResult.OMMs), stations, minEl, horizon, noradFilter, now)
 	if err != nil {
 		return "", newPredictionError(reasonPredictionComputationFailed, fmt.Errorf("computing passes: %w", err))
 	}
