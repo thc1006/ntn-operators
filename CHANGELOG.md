@@ -301,6 +301,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
+  3.22.2 installed keeps client-side apply; a new install uses server-side apply. Helm 3 still reads
+  the packaged chart.
+
 - **`NTNSlice`'s `FailoverReady` reasons now name the cause, replacing the single overstated
   `SatelliteUnavailable`.** ⚠ **These strings are API-visible — dashboards and alerts that key on
   them need updating.** The condition **type is unchanged** (`FailoverReady`): renaming a condition
