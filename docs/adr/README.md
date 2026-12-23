@@ -9,7 +9,7 @@ register (normative standard → official docs → upstream → repo → vendor)
 
 Governance is machine-checked:
 
-- `checks/check_adr_metadata.py` — front-matter presence, required keys, unique
+- `hack/check_adr_metadata.py` — front-matter presence, required keys, unique
   numbers, `adr` == filename, status enum, date formats.
 - `hack/check-adr-index.sh` — index membership + repo-internal link/anchor
   resolution (never fetches external URLs, so it cannot go flaky).

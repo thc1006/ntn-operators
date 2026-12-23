@@ -7,7 +7,7 @@ Shared, tool-neutral context for AI coding agents (the `AGENTS.md` convention). 
 ## Architecture decisions
 `docs/adr/` is the single authoritative source for every architecture decision. **Read `docs/adr/README.md` (the index) at the start of any design or ADR-related work** — it states each decision, its status, and what supersedes it — before proposing or changing a design.
 - Front matter + structure follow `docs/adr/ADR_STYLE_GUIDE.md`; `docs/adr/SOURCES.md` is the verification register (normative standard first).
-- Validate ADR changes with `make adr-lint` (`checks/check_adr_metadata.py` + `hack/check-adr-index.sh`).
+- Validate ADR changes with `make adr-lint` (`hack/check_adr_metadata.py` + `hack/check-adr-index.sh`).
 - ADR numbers are unique and machine-checked; `0004` is intentionally reserved/absent.
 
 ## Working conventions

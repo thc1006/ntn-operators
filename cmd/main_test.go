@@ -221,9 +221,8 @@ func TestCSVPermissionsMatchConfigRBAC(t *testing.T) {
 		t.Errorf("CSV permissions = %v, want %v", namespacedRules, want)
 	}
 
-	// Left out on purpose: Secret create (ADR 0014) and the Lease verbs leader election does not use.
-	omitted := sets.New("/secrets create", "coordination.k8s.io/leases delete", "coordination.k8s.io/leases list",
-		"coordination.k8s.io/leases patch", "coordination.k8s.io/leases watch")
+	// Left out on purpose: Secret create (ADR 0014).
+	omitted := sets.New("/secrets create")
 	if missing := roles.Difference(grants(slices.Concat(clusterRules, namespacedRules))); !missing.Equal(omitted) {
 		t.Errorf("config/rbac Role grants absent from the CSV = %q, want %q", sets.List(missing), sets.List(omitted))
 	}

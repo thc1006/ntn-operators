@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
+  whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
+  after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
+- **Outbound clients accept at most 64 KiB of response headers.** net/http allows 10 MiB by default,
+  and 9 MiB of headers allocated 109 MiB in a test, against a 128Mi limit. This covers orbit data,
+  health checks, Prometheus queries and the gNB handshake.
+- **A positive `monitoring.healthCheckInterval` below 5s is treated as 5s.** Any positive value was taken, so
+  one GroundStationLifecycle could make the operator call its endpoint without pause.
+- **The operator's ClusterRole drops verbs it never used.** It could create, delete and patch all
+  four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
+  NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants
+  get, create and update on Leases.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
@@ -308,6 +320,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated `grpc`, OpenTelemetry, `go-openapi` and `cel-go` past the advisories that have a fixed version, including ones listed only on the upstream repositories.
+
 - **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
   3.22.2 installed keeps client-side apply; a new install uses server-side apply. Helm 3 still reads
   the packaged chart.
@@ -477,9 +491,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
+  crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
+  or reported them an hour late that day. Prediction now runs in UTC.
 - **A `manager.env` entry now keeps its `valueFrom`.** The chart rendered only `value`, so a reference
-  to a Secret, ConfigMap or field became an empty variable, with no error. v0.4.0 to v0.7.0 are
-  affected.
+  to a Secret, ConfigMap or field became an empty variable, with no error. v0.1.0 to v0.7.0 are
+  affected. Values that set both a non-empty `value` and `valueFrom` for one entry now fail to apply.
 
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
@@ -938,7 +955,7 @@ Backward-incompatible in two ways — read the Upgrade notes before upgrading.
   before upgrading.
 - **CRDs upgrade separately on Option A (`--set crd.enable=false`).** Run `make install`
   at the new tag **before** `helm upgrade`, or the new operator runs against the old
-  CRD schema. See [RELEASING.md](RELEASING.md) § Rollback.
+  CRD schema. See [RELEASING.md](docs/RELEASING.md) § Rollback.
 
 ### Added
 
@@ -1016,7 +1033,7 @@ re-tagged as the stable release. The full v0.5.0 → 0.6.0 delta is in the
   install` at the new tag **before** `helm upgrade`, or the new operator runs
   against v0.5.0 CRDs and the runtime NTN push silently no-ops (the apiserver
   drops the fields the old schema lacks). See the README "Upgrading (CRD skew)"
-  note. Rollback guidance: [RELEASING.md](RELEASING.md) § Rollback.
+  note. Rollback guidance: [RELEASING.md](docs/RELEASING.md) § Rollback.
 - **Breaking: `siWindowPosition` minimum raised 0 → 2.** SIB19 must be scheduled
   after the SIB2 the emitter always adds, so `spec.cellOverrides.sibSchedule.siWindowPosition`
   now validates as `>= 2` (default 2). NTNCellConfigs authored under ≤ v0.5.0

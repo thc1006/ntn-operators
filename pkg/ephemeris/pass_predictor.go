@@ -118,6 +118,8 @@ func PredictPasses(
 	if start.IsZero() {
 		start = time.Now()
 	}
+	// The library truncates crossing times in start's zone, which is ambiguous in a DST fall-back.
+	start = start.UTC()
 	stop := start.Add(horizon)
 
 	// Build work items.
