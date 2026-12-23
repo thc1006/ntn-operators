@@ -193,6 +193,8 @@ jobs:
           off_render=$("$H" template t ./dist/chart --set credentialRefPolicy.enable=false)
           off=$(grep -c '^kind: ValidatingAdmissionPolicy' <<<"$off_render" || :)
           [ "$off" = "0" ] || { echo "FAIL: enable=false still rendered $off policies"; exit 1; }
+          # helm upgrade --reuse-values from a release without the key must still render.
+          "$H" template t ./dist/chart --set credentialRefPolicy=null >/dev/null
           on=$("$H" template t ./dist/chart -s templates/admission/credential-ref-policy.yaml)
           # (a) the live API server must ACCEPT the enabled policy (server-side dry-run) — this proves the CEL
           # compiles and the schema/binding are valid on this Kubernetes, not merely that the text is present.

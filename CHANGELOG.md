@@ -216,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   authorizer library, so there is no webhook, no serving certificate, and **no new operator RBAC**
   (the API server performs the check). Verified end-to-end on a live 1.36.3 cluster with the shipped
   artifact: an unprivileged tenant is refused on CREATE and on UPDATE, is allowed once granted `get`,
-  and a plaintext push is never gated. Stored objects are only re-checked on their next write.
+  and a plaintext push is never gated. A write is refused only with `[Deny]`; the chart defaults to
+  `[Warn, Audit]`. Stored objects are only re-checked on their next write.
 
 - **Durable conditional-GET validators for the OMM cache (polite restart/failover refetch).** The
   CelesTrak fetcher already used an in-memory `If-None-Match` conditional GET, but the ETag was lost on
@@ -246,8 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same uniform, non-oracle failure as the other credential gates). `mode: mtls` without `ca.crt` is
   still permitted: it **proves** a key rather than sending one, so a misdirected mTLS dial is
   identity misuse rather than credential theft — the line ADR-0009 already draws. This is
-  **default-on** and complements the two opt-in controls that also cover this path but ship off:
-  the endpoint allow-list (#300) and the credential-reference admission policy (#251). Upstream
+  **default-on** and complements two controls that do not block this path by default: the endpoint
+  allow-list (#300), which ships off, and the credential admission policy (#251), which warns. Upstream
   precedent: kubeadm pins a CA public key for token-based discovery rather than trusting the system
   store before sending its bootstrap token. No test previously covered token-without-`ca.crt`;
   the new invariant test asserts that **any** successful resolution returning a token has pinned
