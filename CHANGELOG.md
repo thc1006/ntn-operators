@@ -547,7 +547,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `SpaceTrack` source can read Space-Track's responses.** Space-Track writes every number as a
   string and the parser accepted only bare numbers, so no response from the service parsed. All
   releases are affected.
-
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 
