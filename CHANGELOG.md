@@ -523,6 +523,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write. Messages are now cut to fit.
 - **Element sets with an orbit angle over 360 degrees are dropped.** The SGP4 library does not
   reduce angles, so an absurd value left the satellite standing still.
+- **The generated gNB config has the `sib2` block OCUDU needs.** It scheduled SIB2 without one, and
+  the gNB exits on that with `SIB-2 cannot be scheduled without SIB2 config`. OCUDU 26.10 and 26.12
+  still refuse the config, which lacks `epoch_timestamp`.
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.

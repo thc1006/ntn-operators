@@ -575,9 +575,8 @@ func TestGenerateConfig_MatchesLiveGNBFormat(t *testing.T) {
 	// (a top-level "ntn:" is rejected by the gNB at parse time,
 	// config_extras_mode::error), physical-SI values (pos_x = codepoint × 1.3),
 	// and a SIB2-before-SIB19 schedule (OCUDU rejects a SIB19-only schedule).
-	// Verified by booting the OCUDU gNB (commit 0b229d35) with this exact emitter
-	// output — it reaches "gNB started" and accepts a subsequent runtime
-	// ntn_config_update on the same cell.
+	// OCUDU 0b229d35 boots on this layout and accepts the runtime ntn_config_update.
+	// 26.10 and later also require epoch_timestamp, which is not emitted.
 	spec := &ntnv1alpha1.NTNCellConfigSpec{
 		NTN: ntnv1alpha1.NTNParams{
 			CellSpecificKoffset: 150,
@@ -606,6 +605,7 @@ func TestGenerateConfig_MatchesLiveGNBFormat(t *testing.T) {
 		"    ephemeris_info_ecef:",
 		"      pos_x: 27198853.5", // 20922195 codepoint × 1.3 m
 		"  sib:",
+		"    sib2: {}", // OCUDU exits at startup when SIB2 is scheduled without it
 		"    si_sched_info:",
 		"      - si_period: 16",
 		"        sib_mapping: [2]",      // mandatory SIB2 companion (schedulingInfoList)

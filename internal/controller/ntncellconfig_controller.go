@@ -666,7 +666,7 @@ func (r *NTNCellConfigReconciler) pushEphemerisUpdateIfNeeded(
 	}
 
 	// ConfigMap bootstrap path (backward compatible): push the CR's static
-	// spec.ntn ephemeris by rewriting the ConfigMap; the gNB reloads it.
+	// spec.ntn ephemeris by rewriting the ConfigMap; the gNB reads it only at startup.
 	update := provider.EphemerisUpdate{}
 	switch {
 	case spec.NTN.EphemerisOrbital != nil:
