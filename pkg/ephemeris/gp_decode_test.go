@@ -41,7 +41,8 @@ func array(element string, n int) io.Reader {
 func TestDecodeOMMs_Limits(t *testing.T) {
 	long := `{"OBJECT_NAME":"` + strings.Repeat("a", maxElementSetBytes) + `"}`
 	big := `{"COMMENT":"` + strings.Repeat("a", maxElementSetBytes/2) + `"}`
-	name := `{"OBJECT_NAME":"` + strings.Repeat("a", maxStringBytes+1) + `"}`
+	name := `{"EPOCH":"` + strings.Repeat("a", maxStringBytes+1) + `"}`
+	number := "1" + strings.Repeat("0", 40_000)
 	for _, tc := range []struct {
 		name    string
 		body    io.Reader
@@ -57,6 +58,8 @@ func TestDecodeOMMs_Limits(t *testing.T) {
 		{name: "gap too large", body: strings.NewReader("[" + strings.Repeat(" ", 2*maxElementSetBytes) + "]"),
 			wantErr: "element set exceeds"},
 		{name: "body too large", body: array(big, 2*maxResponseBody/maxElementSetBytes+2), wantErr: "response body exceeds"},
+		{name: "huge number", body: strings.NewReader(number), wantErr: "not a JSON array"},
+		{name: "huge number after the array", body: strings.NewReader("[] " + number), wantErr: "after the JSON array"},
 		{name: "text too long", body: array(name, 1), wantErr: "element set strings exceed"},
 		// A connection that fails after "]" is not bad data.
 		{name: "cut after the array", wantErr: context.DeadlineExceeded.Error(),
@@ -73,8 +76,9 @@ func TestDecodeOMMs_Limits(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			// A status condition holds the error, so it must not grow with the body.
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || len(err.Error()) > 200 {
+				t.Fatalf("error = %.200v, want %q in at most 200 bytes", err, tc.wantErr)
 			}
 		})
 	}

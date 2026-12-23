@@ -46,6 +46,7 @@ func decodeOMMs(r io.Reader) ([]sgp4.OMM, error) {
 }
 
 func decodeArray(dec *json.Decoder, window *windowReader) ([]sgp4.OMM, error) {
+	dec.UseNumber() // or Token quotes an oversized number in its error
 	start, err := dec.Token()
 	if err != nil {
 		return nil, err
