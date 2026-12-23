@@ -12,6 +12,8 @@ package ephemeris
 
 import (
 	"math"
+	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/akhenakh/sgp4"
@@ -105,5 +107,34 @@ func TestParseValidOMMs_DropsInvalidFromJSON(t *testing.T) {
 	}
 	if len(omms) != 1 || omms[0].NoradCatID != 111 {
 		t.Fatalf("must keep only the valid member (NORAD 111), got %d: %+v", len(omms), omms)
+	}
+}
+
+// Space-Track quotes numbers, so both spellings must give the same element set.
+func TestParseValidOMMs_QuotedNumbers(t *testing.T) {
+	bare := `[{"OBJECT_NAME":"A","EPOCH":"2026-04-17T00:00:00.000000","MEAN_MOTION":12.85,
+	"ECCENTRICITY":0.001,"INCLINATION":87.9,"RA_OF_ASC_NODE":100.5,"ARG_OF_PERICENTER":90.5,
+	"MEAN_ANOMALY":270.5,"EPHEMERIS_TYPE":2,"NORAD_CAT_ID":100001,"ELEMENT_SET_NO":999,
+	"REV_AT_EPOCH":1000,"BSTAR":-0.0001,"MEAN_MOTION_DOT":1.5e-6,"MEAN_MOTION_DDOT":2.5e-9}]`
+	quoted := regexp.MustCompile(`("[A-Z_]+":)(-?[0-9][0-9.e-]*)`).ReplaceAllString(bare, `$1"$2"`)
+
+	want, err := ParseValidOMMs(logr.Discard(), []byte(bare))
+	if err != nil || len(want) != 1 {
+		t.Fatalf("bare numbers: %d element sets, %v", len(want), err)
+	}
+	got, err := ParseValidOMMs(logr.Discard(), []byte(quoted))
+	if err != nil {
+		t.Fatalf("quoted numbers: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("quoted = %+v, bare = %+v", got, want)
+	}
+	if v := reflect.ValueOf(want[0]); v.FieldByName("MeanMotionDDot").IsZero() || v.FieldByName("RevAtEpoch").IsZero() {
+		t.Fatalf("numeric fields were not decoded: %+v", want[0])
+	}
+
+	bad := `[{"MEAN_MOTION":"fast"}]`
+	if _, err := ParseValidOMMs(logr.Discard(), []byte(bad)); err == nil {
+		t.Fatal("a non-numeric string must be an error")
 	}
 }

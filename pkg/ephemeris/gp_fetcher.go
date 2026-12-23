@@ -17,7 +17,9 @@ limitations under the License.
 package ephemeris
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -366,11 +368,67 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 // single validated entry point for turning OMM bytes into element sets, shared by the CelesTrak fetch,
 // the Space-Track fetch, and the durable-cache restore so none of them can bypass validation (#227).
 func ParseValidOMMs(log logr.Logger, body []byte) ([]sgp4.OMM, error) {
-	omms, err := sgp4.ParseOMMs(body)
-	if err != nil {
-		return nil, err
+	var records []gpRecord
+	if err := json.Unmarshal(body, &records); err != nil {
+		return nil, fmt.Errorf("error unmarshalling OMM JSON: %w", err)
+	}
+	omms := make([]sgp4.OMM, len(records))
+	for i := range records {
+		omms[i] = records[i].omm()
 	}
 	return filterValidOMMs(log, omms), nil
+}
+
+// gpRecord is sgp4.OMM as sources send it. CelesTrak writes numbers bare and
+// Space-Track quotes them; the outer fields shadow the embedded ones.
+type gpRecord struct {
+	sgp4.OMM
+	MeanMotion      flexFloat `json:"MEAN_MOTION"`
+	Eccentricity    flexFloat `json:"ECCENTRICITY"`
+	Inclination     flexFloat `json:"INCLINATION"`
+	RAOfAscNode     flexFloat `json:"RA_OF_ASC_NODE"`
+	ArgOfPericenter flexFloat `json:"ARG_OF_PERICENTER"`
+	MeanAnomaly     flexFloat `json:"MEAN_ANOMALY"`
+	BStar           flexFloat `json:"BSTAR"`
+	MeanMotionDot   flexFloat `json:"MEAN_MOTION_DOT"`
+	MeanMotionDDot  flexFloat `json:"MEAN_MOTION_DDOT"`
+	EphemerisType   flexInt   `json:"EPHEMERIS_TYPE"`
+	NoradCatID      flexInt   `json:"NORAD_CAT_ID"`
+	ElementSetNo    flexInt   `json:"ELEMENT_SET_NO"`
+	RevAtEpoch      flexInt   `json:"REV_AT_EPOCH"`
+}
+
+func (r *gpRecord) omm() sgp4.OMM {
+	o := r.OMM
+	o.MeanMotion, o.Eccentricity, o.Inclination = float64(r.MeanMotion), float64(r.Eccentricity), float64(r.Inclination)
+	o.RAOfAscNode, o.ArgOfPericenter = float64(r.RAOfAscNode), float64(r.ArgOfPericenter)
+	o.MeanAnomaly, o.BStar = float64(r.MeanAnomaly), float64(r.BStar)
+	o.MeanMotionDot, o.MeanMotionDDot = float64(r.MeanMotionDot), float64(r.MeanMotionDDot)
+	o.EphemerisType, o.NoradCatID = int(r.EphemerisType), int(r.NoradCatID)
+	o.ElementSetNo, o.RevAtEpoch = int(r.ElementSetNo), int(r.RevAtEpoch)
+	return o
+}
+
+type flexFloat float64
+
+func (f *flexFloat) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	v, err := strconv.ParseFloat(string(bytes.Trim(b, `"`)), 64)
+	*f = flexFloat(v)
+	return err
+}
+
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	v, err := strconv.Atoi(string(bytes.Trim(b, `"`)))
+	*n = flexInt(v)
+	return err
 }
 
 // filterValidOMMs returns the element sets whose orbital elements are finite and physically in range,
