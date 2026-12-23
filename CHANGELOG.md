@@ -102,6 +102,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The OLM bundle ships the metrics Service and a reader ClusterRole (#425).** Bind
+  `ntn-operators-olm-metrics-reader` to the scraper's ServiceAccount with a ClusterRoleBinding and
+  scrape `ntn-operators-controller-manager-metrics-service` on port 8443. The CSV's pod gains the
+  `app.kubernetes.io/name: ntn-operators` label that the Service selects. The bundle ships no
+  ServiceMonitor or alert rules: one holding either fails to install on a cluster without the
+  Prometheus Operator CRDs.
+
 - **The durable OMM cache is now observable, and its silent failure modes alert.** Persisting the
   last-good element set is best-effort by design (a write failure must not fail live reconciliation),
   which is exactly why it needed signals: without them the cache can fail to write for weeks and the
@@ -473,7 +480,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on `tokenreviews` and `subjectaccessreviews`, so an authenticated `GET /metrics` returned 500. The
   kustomize config and the Helm chart already granted both. Every release with a bundle, v0.4.0 to
   v0.7.0, is affected; there, bind the built-in `system:auth-delegator` ClusterRole to the operator's
-  ServiceAccount. The bundle still ships no metrics Service, reader ClusterRole or alert rules.
+  ServiceAccount.
 
 - **`confirmationSamples` no longer counts two reads of one Prometheus scrape as two samples (#411).**
   Prometheus stamps instant-query results with the query time, so every reconcile, including the ones

@@ -102,7 +102,12 @@ spec:
 
     ### Prerequisites
     - Kubernetes 1.31+ (the CRD validation uses the CEL IP-address library, added in 1.31)
-    - cert-manager (optional, for metrics TLS)
+
+    ### Metrics
+    Prometheus metrics are served over HTTPS, with a self-signed certificate, by
+    `ntn-operators-controller-manager-metrics-service` on port 8443. To scrape them, bind the
+    `ntn-operators-olm-metrics-reader` ClusterRole to the scraper's ServiceAccount with a
+    ClusterRoleBinding. Alert rules ship with the Helm chart.
   displayName: NTN Operators
   icon:
     - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGNpcmNsZSBjeD0iMzIiIGN5PSIzMiIgcj0iMzAiIGZpbGw9IiMxYTczZTgiLz48dGV4dCB4PSIzMiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IndoaXRlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiI+TlROPC90ZXh0Pjwvc3ZnPg==
@@ -168,6 +173,7 @@ spec:
             template:
               metadata:
                 labels:
+                  app.kubernetes.io/name: ntn-operators
                   control-plane: controller-manager
               spec:
                 containers:
