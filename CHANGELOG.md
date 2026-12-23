@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NTNCellConfig with `remoteControl.tls.secretName` requires `get` on that Secret. On upgrade, an
   author without it, including a GitOps account, has its next write refused. Set
   `credentialRefPolicy.validationActions` to `[Warn, Audit]` to find them first.
+  `helm upgrade --reuse-values` keeps the policy off; use `--reset-then-reuse-values`.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into

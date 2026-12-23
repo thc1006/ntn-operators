@@ -973,8 +973,8 @@ func (r *NTNCellConfigReconciler) resolveRemoteControlTLS(
 	// read Secrets. The ENFORCED authorization boundary is the credentialRefPolicy
 	// ValidatingAdmissionPolicy (dist/chart, credentialRefPolicy.enable; ADR-0009, #251):
 	// when enabled the apiserver requires the CR's writer to hold `get` on the referenced
-	// Secret, so the writer cannot borrow a Secret it could not read itself. That policy is
-	// OPT-IN and OFF by default (enable=false), so out of the box the two gates below are a
+	// Secret, so the writer cannot borrow a Secret it could not read itself. Only the Helm
+	// chart ships that policy (on by default); without it the two gates below are a
 	// PARTIAL mitigation only — NOT an authorization boundary — raising the bar against a CR
 	// author pointing the operator at an arbitrary Secret and shipping its contents to a
 	// CR-controlled endpoint:
