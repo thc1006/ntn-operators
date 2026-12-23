@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/akhenakh/sgp4"
@@ -99,5 +100,29 @@ func TestCelesTrakFetcher_ValidatorsFollowTheBody(t *testing.T) {
 	// The third reply had no ETag, so the fourth request must not send the old one.
 	if want := []string{"", `"a"`, `"a"`, ""}; !slices.Equal(sent, want) {
 		t.Errorf("If-None-Match = %q, want %q", sent, want)
+	}
+}
+
+func TestCelesTrakFetcher_DropsLongValidators(t *testing.T) {
+	var sent []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Header.Get("If-None-Match"))
+		w.Header().Set("ETag", `"`+strings.Repeat("a", 2048)+`"`)
+		_, _ = w.Write([]byte(sampleOMMJSON))
+	}))
+	defer server.Close()
+
+	fetcher := NewCelesTrakFetcher(server.Client())
+	for range 2 {
+		res, err := fetcher.Fetch(context.Background(), server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ETag != "" {
+			t.Errorf("ETag of %d bytes surfaced, want none", len(res.ETag))
+		}
+	}
+	if sent[1] != "" {
+		t.Errorf("sent an If-None-Match of %d bytes, want none", len(sent[1]))
 	}
 }

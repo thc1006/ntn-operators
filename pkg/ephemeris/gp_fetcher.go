@@ -300,6 +300,10 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 
 		newETag := resp.Header.Get("ETag")
 		newLastMod := resp.Header.Get("Last-Modified")
+		// Real validators are short, and these stay cached.
+		if len(newETag)+len(newLastMod) > 1024 {
+			newETag, newLastMod = "", ""
+		}
 		f.cache.put(url, gpCacheEntry{etag: newETag, lastModified: newLastMod, omms: omms})
 
 		log.V(1).Info("fetch complete", "satellites", len(omms), "duration", time.Since(fetchStart))
