@@ -54,8 +54,6 @@ spec:
       {{- end }}
       containers:
       - name: manager
-        command:
-        - /manager
         args:
         {{- if .Values.metrics.enable }}
         - --metrics-bind-address=:{{ .Values.metrics.port }}
