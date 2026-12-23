@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `minTerrestrialDwell` accepted strings such as `1d`. One such object anywhere in the cluster
   stopped the manager from syncing its cache. Upgrading the CRDs does not clean stored objects: fix
   or delete any that hold such a value.
+- **The chart now installs the credential admission policy by default, with `[Warn, Audit]` (#251).**
+  Writing an NTNCellConfig with `remoteControl.tls.secretName` without `get` on that Secret still
+  succeeds, with a warning and an audit annotation. Set `credentialRefPolicy.validationActions` to
+  `[Deny]` to refuse it; set that explicitly if you relied on the default of an unreleased chart.
+  `helm upgrade --reuse-values` keeps the policy off; use `--reset-then-reuse-values`.
 - **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
   whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
   after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
@@ -203,7 +208,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`NTNConfigApplyNotReady`** (`== 0` for 15m) and a runbook section keyed by the `ConfigApplied`
   reason ship with it. Keyed `namespace`+`config` like `ephemeris_push_ready`, deliberately without
   the counter's `provider` label so a provider-type edit cannot strand a stale series at 0.
-- **Opt-in `ValidatingAdmissionPolicy` closing the `remoteControl.tls` confused deputy (#251).** The
+- **A `ValidatingAdmissionPolicy` for the `remoteControl.tls` confused deputy (#251).** The
   operator reads the Secret named by `spec.provider.remoteControl.tls.secretName` with its own
   cluster-wide `secrets get` and presents it to a CR-author-controlled endpoint, so a principal
   holding only `ntncellconfig-editor-role` — which grants NTNCellConfig write but **no** `secrets
@@ -216,9 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   authorizer library, so there is no webhook, no serving certificate, and **no new operator RBAC**
   (the API server performs the check). Verified end-to-end on a live 1.36.3 cluster with the shipped
   artifact: an unprivileged tenant is refused on CREATE and on UPDATE, is allowed once granted `get`,
-  and a plaintext push is never gated. **Off by default** (`credentialRefPolicy.enable=false`) —
-  enabling it is a real tightening, and stored objects are only re-checked on their next write, so
-  start with `validationActions: [Warn, Audit]`.
+  and a plaintext push is never gated. A write is refused only with `[Deny]`; the chart defaults to
+  `[Warn, Audit]`. Stored objects are only re-checked on their next write.
 
 - **Durable conditional-GET validators for the OMM cache (polite restart/failover refetch).** The
   CelesTrak fetcher already used an in-memory `If-None-Match` conditional GET, but the ETag was lost on
@@ -248,8 +252,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same uniform, non-oracle failure as the other credential gates). `mode: mtls` without `ca.crt` is
   still permitted: it **proves** a key rather than sending one, so a misdirected mTLS dial is
   identity misuse rather than credential theft — the line ADR-0009 already draws. This is
-  **default-on** and complements the two opt-in controls that also cover this path but ship off:
-  the endpoint allow-list (#300) and the credential-reference admission policy (#251). Upstream
+  **default-on** and complements two controls that do not block this path by default: the endpoint
+  allow-list (#300), which ships off, and the credential admission policy (#251), which warns. Upstream
   precedent: kubeadm pins a CA public key for token-based discovery rather than trusting the system
   store before sending its bootstrap token. No test previously covered token-without-`ca.crt`;
   the new invariant test asserts that **any** successful resolution returning a token has pinned

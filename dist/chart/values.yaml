@@ -126,17 +126,16 @@ metrics:
 ## certificate, and the operator gains no extra RBAC. Needs Kubernetes >= 1.30 (this chart
 ## already requires >= 1.31).
 ##
-## Default OFF because it is a real tightening: any existing NTNCellConfig whose author
-## cannot read the referenced Secret will fail its NEXT write (the policy gates admission,
-## so objects already stored are untouched until updated). Turn it on once you have checked
-## who writes these CRs. Start with validationActions [Warn, Audit] to find violators
-## without breaking them, then move to [Deny].
+## On by default with Warn and Audit: a write that breaks the rule still succeeds, with a warning
+## and an audit annotation. Set validationActions [Deny] to refuse it once nothing warns. Stored
+## objects are checked on their next write.
 ##
 credentialRefPolicy:
-  enable: false
-  # Deny | Warn | Audit — combine as needed, e.g. [Warn, Audit] for a dry run.
+  enable: true
+  # [Deny], or Warn and Audit. Deny and Warn cannot be combined.
   validationActions:
-    - Deny
+    - Warn
+    - Audit
   # Fail is correct here: a policy that cannot evaluate must not silently permit a
   # privilege-borrowing reference.
   failurePolicy: Fail

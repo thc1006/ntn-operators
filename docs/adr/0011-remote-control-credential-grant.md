@@ -145,7 +145,7 @@ The test plan therefore requires live API-server dry-run against a restricted
 ServiceAccount — positive and negative — plus a field-rename mutation that must
 break it, and an install check that the policy *and* its binding exist.
 
-This is distinct from the default-off `credentialRefPolicy` (#309), which
+This is distinct from `credentialRefPolicy` (#309), which
 authorizes the `NTNCellConfig` writer against the Secret, not the grant writer.
 
 ### Enforcement
