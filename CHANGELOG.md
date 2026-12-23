@@ -477,6 +477,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Helm chart can start the released image.** It set `command: /manager`, but images built by
+  `ko` have the binary at `/ko-app/cmd`, so the pod crash-looped. The chart and `config/manager` now
+  use the image's entrypoint. Charts v0.1.0 to v0.7.0 are affected; with them, remove `command` from
+  the Deployment after installing.
+
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 
