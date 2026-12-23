@@ -18,7 +18,7 @@ Maintainers are responsible for the technical direction of the project, reviewin
 
 ## Contributing
 
-Anyone is welcome to contribute. See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+Anyone is welcome to contribute. See [CONTRIBUTING.md](../CONTRIBUTING.md) for development guidelines.
 
 ### Becoming a Maintainer
 
