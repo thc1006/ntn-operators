@@ -29,25 +29,25 @@ import (
 
 const loginPath = "/ajaxauth/login"
 
-// sampleOMMJSON is a minimal valid OMM JSON for testing (same format as CelesTrak).
+// sampleOMMJSON is one element set as Space-Track sends it, numbers quoted.
 var sampleOMMJSON = `[{
 	"OBJECT_NAME":"ONEWEB-0012",
 	"OBJECT_ID":"2019-010A",
 	"EPOCH":"2026-04-17T00:00:00.000000",
-	"MEAN_MOTION":12.85,
-	"ECCENTRICITY":0.001,
-	"INCLINATION":87.9,
-	"RA_OF_ASC_NODE":100.0,
-	"ARG_OF_PERICENTER":90.0,
-	"MEAN_ANOMALY":270.0,
-	"EPHEMERIS_TYPE":0,
+	"MEAN_MOTION":"12.85",
+	"ECCENTRICITY":"0.001",
+	"INCLINATION":"87.9",
+	"RA_OF_ASC_NODE":"100.0",
+	"ARG_OF_PERICENTER":"90.0",
+	"MEAN_ANOMALY":"270.0",
+	"EPHEMERIS_TYPE":"0",
 	"CLASSIFICATION_TYPE":"U",
-	"NORAD_CAT_ID":44057,
-	"ELEMENT_SET_NO":999,
-	"REV_AT_EPOCH":1000,
-	"BSTAR":0.0001,
-	"MEAN_MOTION_DOT":0.0,
-	"MEAN_MOTION_DDOT":0.0
+	"NORAD_CAT_ID":"44057",
+	"ELEMENT_SET_NO":"999",
+	"REV_AT_EPOCH":"1000",
+	"BSTAR":"0.0001",
+	"MEAN_MOTION_DOT":"0.0",
+	"MEAN_MOTION_DDOT":"0.0"
 }]`
 
 func TestSpaceTrackFetcher_Success(t *testing.T) {
