@@ -17,10 +17,12 @@ limitations under the License.
 package ephemeris
 
 import (
+	"context"
 	"io"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // repeated is s n times over, without holding the copies.
@@ -38,7 +40,8 @@ func array(element string, n int) io.Reader {
 
 func TestDecodeOMMs_Limits(t *testing.T) {
 	long := `{"OBJECT_NAME":"` + strings.Repeat("a", maxElementSetBytes) + `"}`
-	big := `{"OBJECT_NAME":"` + strings.Repeat("a", maxElementSetBytes/2) + `"}`
+	big := `{"COMMENT":"` + strings.Repeat("a", maxElementSetBytes/2) + `"}`
+	name := `{"OBJECT_NAME":"` + strings.Repeat("a", maxStringBytes+1) + `"}`
 	for _, tc := range []struct {
 		name    string
 		body    io.Reader
@@ -54,6 +57,10 @@ func TestDecodeOMMs_Limits(t *testing.T) {
 		{name: "gap too large", body: strings.NewReader("[" + strings.Repeat(" ", 2*maxElementSetBytes) + "]"),
 			wantErr: "element set exceeds"},
 		{name: "body too large", body: array(big, 2*maxResponseBody/maxElementSetBytes+2), wantErr: "response body exceeds"},
+		{name: "text too long", body: array(name, 1), wantErr: "element set strings exceed"},
+		// A connection that fails after "]" is not bad data.
+		{name: "cut after the array", wantErr: context.DeadlineExceeded.Error(),
+			body: io.MultiReader(strings.NewReader("[]"), iotest.ErrReader(context.DeadlineExceeded))},
 		{name: "not an array", body: strings.NewReader(`{"error":"nope"}`), wantErr: "not a JSON array"},
 		{name: "truncated", body: strings.NewReader(`[{}`), wantErr: "unexpected"},
 		{name: "trailing data", body: strings.NewReader(`[] []`), wantErr: "after the JSON array"},

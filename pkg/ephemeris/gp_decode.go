@@ -30,6 +30,8 @@ import (
 const (
 	maxElementSets     = 60_000
 	maxElementSetBytes = 64 * 1024
+	// Real names and IDs are tens of bytes, and accepted ones stay cached.
+	maxStringBytes = 256
 )
 
 // decodeOMMs reads a JSON array one element at a time, so the body is never held whole.
@@ -60,13 +62,21 @@ func decodeArray(dec *json.Decoder, window *windowReader) ([]sgp4.OMM, error) {
 		if err := dec.Decode(&rec); err != nil {
 			return nil, err
 		}
-		omms = append(omms, rec.omm())
+		o := rec.omm()
+		if len(o.ObjectName)+len(o.ObjectID)+len(o.EpochStr)+len(o.ClassificationType)+
+			len(o.CenterName)+len(o.RefFrame)+len(o.TimeSystem)+len(o.MeanElementTheory) > maxStringBytes {
+			return nil, fmt.Errorf("element set strings exceed %d bytes", maxStringBytes)
+		}
+		omms = append(omms, o)
 		window.end = dec.InputOffset() + maxElementSetBytes
 	}
 	if _, err := dec.Token(); err != nil { // the closing bracket
 		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return nil, fmt.Errorf("after the JSON array: %w", err)
+		}
 		return nil, errors.New("data after the JSON array")
 	}
 	return omms, nil
