@@ -402,6 +402,12 @@ docs: ## Generate API reference documentation from CRDs.
 	@command -v $(CRDOC) >/dev/null 2>&1 || GOBIN="$(LOCALBIN)" go install fybrik.io/crdoc@v0.6.4
 	$(CRDOC) --resources config/crd/bases --output docs/api-reference.md
 
+##@ Security
+
+.PHONY: vuln-scan
+vuln-scan: ## Scan the tree and the latest released image for known vulnerabilities.
+	CONTAINER_TOOL=$(CONTAINER_TOOL) hack/vuln-scan.sh
+
 ##@ ko Build
 
 KO ?= ko
