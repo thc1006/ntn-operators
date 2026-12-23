@@ -145,6 +145,10 @@ jobs:
           t() { ./bin/helm template t ./dist/chart -s templates/manager/manager.yaml "$@" | grep -A1 -- '- name: GOMEMLIMIT'; }
           got=$(t)
           [ "$got" = $'        - name: GOMEMLIMIT\n          value: "90MiB"' ] || { echo "FAIL: default rendered $got"; exit 1; }
+          got=$(t --set 'manager.env[0].name=A,manager.envOverrides.B=1')
+          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "90MiB"' ] || { echo "FAIL: other env rendered $got"; exit 1; }
+          got=$(t --set manager.goMemLimit=94371840)
+          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "94371840"' ] || { echo "FAIL: a number rendered $got"; exit 1; }
           for set in 'manager.envOverrides.GOMEMLIMIT=1GiB' 'manager.env[0].name=GOMEMLIMIT,manager.env[0].value=1GiB'; do
             got=$(t --set "$set")
             [ "$got" = $'        - name: GOMEMLIMIT\n          value: "1GiB"' ] || { echo "FAIL: $set rendered $got"; exit 1; }

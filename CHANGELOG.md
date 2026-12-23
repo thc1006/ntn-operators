@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **The manager runs with `GOMEMLIMIT=90MiB`.** Without it a GP response near the 60,000 element
-  set limit could get the 128Mi pod killed. Keep it near 70% of the memory limit
-  (`manager.goMemLimit` in the chart).
+  set limit could get the 128Mi pod killed. If you raised the memory limit, raise it too, to about
+  70% of the limit: `manager.goMemLimit` in the chart, the `GOMEMLIMIT` variable elsewhere.
 - **The API server now rejects duration values the manager cannot read.** `healthCheckInterval`,
   `horizon`, `refreshInterval`, `queryTimeout`, `maxLatencyBudget`, `switchbackDelay` and
   `minTerrestrialDwell` accepted strings such as `1d`. One such object anywhere in the cluster

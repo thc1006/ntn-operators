@@ -58,6 +58,7 @@ This chart installs four Custom Resource Definitions:
 ```yaml
 manager:
   replicas: 2
+  goMemLimit: 180MiB  # about 70% of the memory limit below
   resources:
     limits:
       cpu: "1"

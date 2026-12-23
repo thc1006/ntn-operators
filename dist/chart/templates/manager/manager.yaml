@@ -75,8 +75,9 @@ spec:
         {{- if or $setLimit .Values.manager.env .Values.manager.envOverrides }}
         env:
         {{- with $setLimit }}
+        {{- /* Helm reads a bare number as float64, which would render as 9.4e+07. */}}
         - name: GOMEMLIMIT
-          value: {{ . | quote }}
+          value: {{ ternary (int64 .) . (kindIs "float64" .) | quote }}
         {{- end }}
         {{- range .Values.manager.env }}
         {{- if not (hasKey ($.Values.manager.envOverrides | default dict) .name) }}
