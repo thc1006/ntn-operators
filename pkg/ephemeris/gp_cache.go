@@ -26,7 +26,7 @@ import (
 // which CelesTrak may answer with 403 if the data has not changed.
 const (
 	maxCachedURLs        = 1024
-	maxCachedElementSets = 2 * maxElementSets
+	maxCachedElementSets = maxElementSets
 )
 
 // gpCacheEntry is the last body of a URL and the validators that came with it. A restored
@@ -84,10 +84,11 @@ func (c *gpCache) store(url string, e gpCacheEntry) {
 	e.used = c.clock
 	c.entries[url] = e
 	for {
+		tooMany := len(c.entries) > maxCachedURLs
 		sets, oldest := 0, ""
 		for u, other := range c.entries {
 			sets += len(other.omms)
-			if u != url && (oldest == "" || other.used < c.entries[oldest].used) {
+			if u != url && (tooMany || len(other.omms) > 0) && (oldest == "" || other.used < c.entries[oldest].used) {
 				oldest = u
 			}
 		}

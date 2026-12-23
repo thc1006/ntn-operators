@@ -17,6 +17,10 @@ limitations under the License.
 package ephemeris
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -41,11 +45,59 @@ func TestGPCache_DropsLeastRecentlyUsed(t *testing.T) {
 
 func TestGPCache_BoundsElementSets(t *testing.T) {
 	var c gpCache
-	full := make([]sgp4.OMM, maxElementSets)
+	full := make([]sgp4.OMM, maxCachedElementSets/2)
 	for _, url := range []string{"a", "b", "c"} {
 		c.put(url, gpCacheEntry{etag: url, omms: full})
 	}
 	if c.get("a").etag != "" || c.get("b").etag == "" || c.get("c").etag == "" {
 		t.Fatalf("want only the two newest bodies, got %d entries", len(c.entries))
+	}
+}
+
+// Restored validators hold no element sets, so dropping one would free nothing.
+func TestGPCache_KeepsValidatorsWhenOverElementSets(t *testing.T) {
+	var c gpCache
+	c.seed("restored", "e", "")
+	c.put("a", gpCacheEntry{omms: make([]sgp4.OMM, maxCachedElementSets)})
+	c.put("b", gpCacheEntry{omms: make([]sgp4.OMM, 1)})
+	if c.get("restored").etag == "" || c.get("a").omms != nil {
+		t.Fatal("want the full entry dropped and the restored validator kept")
+	}
+}
+
+func TestCelesTrakFetcher_ValidatorsFollowTheBody(t *testing.T) {
+	var sent []string
+	replies := []struct {
+		status int
+		etag   string
+	}{{http.StatusOK, `"a"`}, {http.StatusNotModified, ""}, {http.StatusOK, ""}, {http.StatusOK, ""}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := replies[len(sent)]
+		sent = append(sent, r.Header.Get("If-None-Match"))
+		if reply.etag != "" {
+			w.Header().Set("ETag", reply.etag)
+		}
+		w.WriteHeader(reply.status)
+		if reply.status == http.StatusOK {
+			_, _ = w.Write([]byte(sampleOMMJSON))
+		}
+	}))
+	defer server.Close()
+
+	fetcher := NewCelesTrakFetcher(server.Client())
+	sizes := make([]int, 0, len(replies))
+	for range replies {
+		res, err := fetcher.Fetch(context.Background(), server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes = append(sizes, len(res.OMMs))
+	}
+	if sizes[0] == 0 || sizes[1] != sizes[0] {
+		t.Errorf("element sets = %v, want the 304 to repeat the body", sizes)
+	}
+	// The third reply had no ETag, so the fourth request must not send the old one.
+	if want := []string{"", `"a"`, `"a"`, ""}; !slices.Equal(sent, want) {
+		t.Errorf("If-None-Match = %q, want %q", sent, want)
 	}
 }
