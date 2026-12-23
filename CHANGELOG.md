@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **`monitoring.healthCheckInterval` below 5s is treated as 5s.** Any positive value was taken, so
+- **A positive `monitoring.healthCheckInterval` below 5s is treated as 5s.** Any positive value was taken, so
   one GroundStationLifecycle could make the operator call its endpoint without pause.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
