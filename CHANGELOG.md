@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Outbound clients accept at most 64 KiB of response headers.** net/http allows 10 MiB by default,
+  and 9 MiB of headers allocated 109 MiB in a test, against a 128Mi limit. This covers orbit data,
+  health checks, Prometheus queries and the gNB handshake.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
