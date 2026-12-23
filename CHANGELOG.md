@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
+  whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
+  after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
