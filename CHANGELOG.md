@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Caches keyed by URLs from CRs no longer grow without bound.** The CelesTrak fetcher kept every
+  URL it had ever fetched, with its parsed data, and the Prometheus pool kept every endpoint. Both
+  now drop old entries.
 - **One GP response can no longer exhaust the manager's memory.** The body was read whole and parsed
   as one array, and a parsed element set takes far more memory than a short JSON object, so a few
   megabytes were enough to pass the 128Mi limit. Element sets are now decoded one at a time, at most

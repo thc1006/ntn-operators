@@ -268,7 +268,7 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// edge case where a second CR reuses an already-cached URL
 	// while the first CR's status populated the fetcher's in-memory
 	// OMM cache (the GPFetchResult on 304 carries the cached OMMs
-	// via fetcher.ommCache, so len(result.OMMs) == count is correct).
+	// from the fetcher's cache, so len(result.OMMs) == count is correct).
 	// Fixed along with #105's E2E mock which reliably reproduces the
 	// case: two sequential CRs with the same URL hit 304 on the
 	// second reconcile.
