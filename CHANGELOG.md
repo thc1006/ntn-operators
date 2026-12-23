@@ -526,6 +526,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The generated gNB config has the `sib2` block OCUDU needs.** It scheduled SIB2 without one, and
   the gNB exits on that with `SIB-2 cannot be scheduled without SIB2 config`. OCUDU 26.10 and 26.12
   still refuse the config, which lacks `epoch_timestamp`.
+- **No passes are predicted from an element set with an impossible epoch.** A date in the future
+  was refused for propagation and still used for pass windows, and one centuries away left the
+  satellite standing still. Epochs before 1957 are skipped for passes too. With nothing left, the
+  prediction reports failure instead of no contact.
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
