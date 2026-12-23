@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
   NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants
   get, create and update on Leases.
+- **A GP response takes far less memory to parse.** The body was read whole and parsed as one
+  array, and a parsed element set takes far more memory than a short JSON object, so a few megabytes
+  were enough to pass the 128Mi limit. Element sets are now decoded one at a time: at most 60,000,
+  64 KiB of JSON and 256 bytes of text each, within the same 50 MiB. v0.1.0 to v0.7.0 are affected.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
