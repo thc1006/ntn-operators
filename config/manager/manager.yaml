@@ -94,6 +94,10 @@ spec:
           requests:
             cpu: 10m
             memory: 64Mi
+        env:
+        # Go's soft limit, kept near 70% of the memory limit above.
+        - name: GOMEMLIMIT
+          value: 90MiB
         volumeMounts: []
       volumes: []
       serviceAccountName: controller-manager

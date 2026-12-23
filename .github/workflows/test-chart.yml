@@ -139,6 +139,17 @@ jobs:
             grep -A1 -- '- name: DUP')
           [ "$env" = $'        - name: DUP\n          value: "b"' ] || { echo "FAIL: rendered $env"; exit 1; }
 
+      - name: Verify GOMEMLIMIT is set once
+        run: |
+          set -euo pipefail
+          t() { ./bin/helm template t ./dist/chart -s templates/manager/manager.yaml "$@" | grep -A1 -- '- name: GOMEMLIMIT'; }
+          got=$(t)
+          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "90MiB"' ] || { echo "FAIL: default rendered $got"; exit 1; }
+          for set in 'manager.envOverrides.GOMEMLIMIT=1GiB' 'manager.env[0].name=GOMEMLIMIT,manager.env[0].value=1GiB'; do
+            got=$(t --set "$set")
+            [ "$got" = $'        - name: GOMEMLIMIT\n          value: "1GiB"' ] || { echo "FAIL: $set rendered $got"; exit 1; }
+          done
+
       - name: Verify a manager.env entry keeps valueFrom
         run: |
           set -euo pipefail
