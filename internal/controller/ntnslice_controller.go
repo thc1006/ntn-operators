@@ -263,7 +263,7 @@ func (r *NTNSliceReconciler) readerProvider() metricsReaderProvider {
 	return r.defaultProvider
 }
 
-// +kubebuilder:rbac:groups=ntn.operators.dev,resources=ntnslices,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=ntn.operators.dev,resources=ntnslices,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=ntn.operators.dev,resources=ntnslices/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=ntn.operators.dev,resources=ntnslices/finalizers,verbs=update
 // +kubebuilder:rbac:groups=ntn.operators.dev,resources=satelliteephemeris,verbs=get;list;watch
