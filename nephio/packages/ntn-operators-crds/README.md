@@ -75,7 +75,7 @@ Warning: deleting a CRD cascade-deletes every CustomResource of that kind. If yo
 
 | ntn-operators tag | Nephio release tested | K8s minimum | K8s CI-exercised |
 |---|---|---|---|
-| `main` | R6 (Porch v1.5.6) | 1.31 (isIP CEL) | envtest 1.35 + Kind e2e |
+| `main` | R6 (Porch v1.5.6) | 1.31 (isIP CEL) | envtest 1.31, 1.37, 1.38 + Kind e2e (1.37) |
 | `v0.1.0` | (not validated on Nephio) | 1.29 (pre-isIP) | — |
 
 ## License
