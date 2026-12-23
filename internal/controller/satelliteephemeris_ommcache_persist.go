@@ -99,7 +99,7 @@ func ommCacheConfigMapName(eph *ntnv1alpha1.SatelliteEphemeris) string {
 }
 
 // ommCachePayload is the tracked, capped set propagateStates would use (never the full GP
-// response). sgp4.OMM's CelesTrak JSON tags let it round-trip through sgp4.ParseOMMs on restore.
+// response). sgp4.OMM's CelesTrak JSON tags let it round-trip through ephemeris.ParseValidOMMs on restore.
 func ommCachePayload(result ephemeris.GPFetchResult, eph *ntnv1alpha1.SatelliteEphemeris) []sgp4.OMM {
 	var norad []int
 	if eph.Spec.Satellites != nil {
@@ -274,7 +274,7 @@ func (r *SatelliteEphemerisReconciler) restoreOMMCache(
 		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_identity").Inc()
 		return false
 	}
-	omms, err := ephemeris.ParseValidOMMs(log, []byte(data))
+	omms, err := ephemeris.ParseValidOMMs(log, strings.NewReader(data))
 	if err != nil || len(omms) == 0 {
 		log.V(1).Info("omm-cache: payload unparseable or fully invalid; ignoring", "err", err)
 		metrics.OMMCacheRestoreTotal.WithLabelValues(ns, ephName, "refused_parse").Inc()

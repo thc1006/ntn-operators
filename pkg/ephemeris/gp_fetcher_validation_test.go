@@ -11,9 +11,11 @@ You may obtain a copy of the License at
 package ephemeris
 
 import (
+	"bytes"
 	"math"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/akhenakh/sgp4"
@@ -101,7 +103,7 @@ func TestParseValidOMMs_DropsInvalidFromJSON(t *testing.T) {
 	    "ARG_OF_PERICENTER":90.0, "MEAN_ANOMALY":270.0, "NORAD_CAT_ID":999, "BSTAR":0.0001
 	  }
 	]`)
-	omms, err := ParseValidOMMs(logr.Discard(), body)
+	omms, err := ParseValidOMMs(logr.Discard(), bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("ParseValidOMMs: %v", err)
 	}
@@ -118,11 +120,11 @@ func TestParseValidOMMs_QuotedNumbers(t *testing.T) {
 	"REV_AT_EPOCH":1000,"BSTAR":-0.0001,"MEAN_MOTION_DOT":1.5e-6,"MEAN_MOTION_DDOT":2.5e-9}]`
 	quoted := regexp.MustCompile(`("[A-Z_]+":)(-?[0-9][0-9.e-]*)`).ReplaceAllString(bare, `$1"$2"`)
 
-	want, err := ParseValidOMMs(logr.Discard(), []byte(bare))
+	want, err := ParseValidOMMs(logr.Discard(), strings.NewReader(bare))
 	if err != nil || len(want) != 1 {
 		t.Fatalf("bare numbers: %d element sets, %v", len(want), err)
 	}
-	got, err := ParseValidOMMs(logr.Discard(), []byte(quoted))
+	got, err := ParseValidOMMs(logr.Discard(), strings.NewReader(quoted))
 	if err != nil {
 		t.Fatalf("quoted numbers: %v", err)
 	}
@@ -134,7 +136,7 @@ func TestParseValidOMMs_QuotedNumbers(t *testing.T) {
 	}
 
 	bad := `[{"MEAN_MOTION":"fast"}]`
-	if _, err := ParseValidOMMs(logr.Discard(), []byte(bad)); err == nil {
+	if _, err := ParseValidOMMs(logr.Discard(), strings.NewReader(bad)); err == nil {
 		t.Fatal("a non-numeric string must be an error")
 	}
 }

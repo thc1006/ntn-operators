@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **One GP response can no longer exhaust the manager's memory.** The body was read whole and parsed
+  as one array, and a parsed element set takes far more memory than a short JSON object, so a few
+  megabytes were enough to pass the 128Mi limit. Element sets are now decoded one at a time, at most
+  60,000 of them and 64 KiB each, within the same 50 MiB. v0.1.0 to v0.7.0 are affected.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into

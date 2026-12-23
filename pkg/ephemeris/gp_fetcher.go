@@ -19,7 +19,6 @@ package ephemeris
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -182,7 +181,7 @@ func clampRetryAfter(d time.Duration) time.Duration {
 	}
 }
 
-// maxResponseBody is the maximum size of a CelesTrak response we'll read (50 MB).
+// maxResponseBody is the maximum size of a GP response we'll read (50 MB).
 const maxResponseBody = 50 * 1024 * 1024
 
 // GPFetchResult holds the outcome of a GP data fetch.
@@ -312,17 +311,9 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 		}, nil
 
 	case http.StatusOK:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		omms, err := ParseValidOMMs(log, resp.Body)
 		if err != nil {
-			return GPFetchResult{}, fmt.Errorf("reading response body: %w", err)
-		}
-		if int64(len(body)) > maxResponseBody {
-			return GPFetchResult{}, fmt.Errorf("response body exceeds %d bytes limit", maxResponseBody)
-		}
-
-		omms, err := ParseValidOMMs(log, body)
-		if err != nil {
-			return GPFetchResult{}, fmt.Errorf("parsing OMM JSON: %w", err)
+			return GPFetchResult{}, fmt.Errorf("reading OMM JSON: %w", err)
 		}
 
 		// Cache OMMs before the validators so that a concurrent 304 path always
@@ -337,7 +328,7 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 			f.lastModCache.Store(url, newLastMod)
 		}
 
-		log.V(1).Info("fetch complete", "satellites", len(omms), "bytes", len(body), "duration", time.Since(fetchStart))
+		log.V(1).Info("fetch complete", "satellites", len(omms), "duration", time.Since(fetchStart))
 		return GPFetchResult{
 			OMMs:           omms,
 			SatelliteCount: len(omms),
@@ -367,14 +358,10 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 // cache or SGP4 — where it would propagate to NaN/garbage positions that flow into SIB19. It is the
 // single validated entry point for turning OMM bytes into element sets, shared by the CelesTrak fetch,
 // the Space-Track fetch, and the durable-cache restore so none of them can bypass validation (#227).
-func ParseValidOMMs(log logr.Logger, body []byte) ([]sgp4.OMM, error) {
-	var records []gpRecord
-	if err := json.Unmarshal(body, &records); err != nil {
-		return nil, fmt.Errorf("error unmarshalling OMM JSON: %w", err)
-	}
-	omms := make([]sgp4.OMM, len(records))
-	for i := range records {
-		omms[i] = records[i].omm()
+func ParseValidOMMs(log logr.Logger, r io.Reader) ([]sgp4.OMM, error) {
+	omms, err := decodeOMMs(r)
+	if err != nil {
+		return nil, err
 	}
 	return filterValidOMMs(log, omms), nil
 }
