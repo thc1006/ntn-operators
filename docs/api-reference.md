@@ -330,7 +330,8 @@ monitoring defines health check parameters.
         <td><b>healthCheckInterval</b></td>
         <td>string</td>
         <td>
-          healthCheckInterval is how often to check ground station health.<br/>
+          healthCheckInterval is how often to check ground station health. A value below 5s is
+treated as 5s.<br/>
           <br/>
             <i>Default</i>: 30s<br/>
         </td>

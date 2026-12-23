@@ -86,7 +86,8 @@ type DeploymentSpec struct {
 
 // MonitoringSpec defines health monitoring parameters.
 type MonitoringSpec struct {
-	// healthCheckInterval is how often to check ground station health.
+	// healthCheckInterval is how often to check ground station health. A value below 5s is
+	// treated as 5s.
 	// +kubebuilder:default="30s"
 	HealthCheckInterval metav1.Duration `json:"healthCheckInterval,omitempty"`
 

@@ -170,8 +170,9 @@ spec:
                     type: string
                   healthCheckInterval:
                     default: 30s
-                    description: healthCheckInterval is how often to check ground
-                      station health.
+                    description: |-
+                      healthCheckInterval is how often to check ground station health. A value below 5s is
+                      treated as 5s.
                     type: string
                 type: object
             required:
