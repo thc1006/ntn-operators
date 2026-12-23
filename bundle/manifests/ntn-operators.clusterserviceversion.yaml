@@ -242,8 +242,5 @@ spec:
   provider:
     name: ntn-operators
     url: https://github.com/thc1006/ntn-operators
-  # skipRange (not replaces): the OperatorHub community-operators semver-mode CI
-  # rejects `replaces`/`skips`, so declare the upgrade edge via skipRange. This
-  # range covers all prior published versions (v0.4.0 #8018, v0.5.0 #8299).
-  skipRange: "<0.7.0"
+  # No replaces or skips: community-operators runs this package in semver-mode and rejects them.
   version: 0.7.0
