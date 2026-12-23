@@ -477,6 +477,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A long upstream error no longer blocks an object's status.** A condition message over 32768
+  characters, for example from a Prometheus error, made the API server refuse the whole status
+  write. Messages are now cut to fit.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 

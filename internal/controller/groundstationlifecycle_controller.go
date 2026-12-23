@@ -177,6 +177,7 @@ func (r *GroundStationLifecycleReconciler) Reconcile(ctx context.Context, req ct
 	// byte-identical status and churn every watcher each requeue cycle (#204-G3; matches the
 	// NTNCellConfig #271 guard). A pending event forces the write so WO-20 emit-after-persist still
 	// holds (Step 8 announces only what was durably recorded).
+	capMessages(gs.Status.Conditions)
 	if !equality.Semantic.DeepEqual(oldStatus, &gs.Status) || len(pending) > 0 {
 		if err := r.Status().Update(ctx, gs); err != nil {
 			return ctrl.Result{}, err

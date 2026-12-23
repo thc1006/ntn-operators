@@ -527,6 +527,7 @@ func (r *NTNCellConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 func (r *NTNCellConfigReconciler) persistStatusIfChanged(
 	ctx context.Context, cc *ntnv1alpha1.NTNCellConfig, oldStatus *ntnv1alpha1.NTNCellConfigStatus,
 ) error {
+	capMessages(cc.Status.Conditions)
 	if equality.Semantic.DeepEqual(oldStatus, &cc.Status) {
 		return nil
 	}

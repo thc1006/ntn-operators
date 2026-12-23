@@ -188,6 +188,7 @@ func (r *SatelliteEphemerisReconciler) clampRefreshInterval(ctx context.Context,
 // this, so the RefreshIntervalClamped Warning is strictly emit-after-persist (#311). A
 // nil clamp is allowed for callers with nothing to defer.
 func (r *SatelliteEphemerisReconciler) persistEphStatus(ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, clamp *clampWarn) error {
+	capMessages(eph.Status.Conditions)
 	if err := r.Status().Update(ctx, eph); err != nil {
 		return err
 	}
