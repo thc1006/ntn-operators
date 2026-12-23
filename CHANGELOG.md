@@ -485,6 +485,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `confirmationSamples`, failover can now take N-1 times this flag rounded up to whole reconcile
   intervals (at least one), so 60s with a 30s requeue instead of 30s per count when the flag is 31s.
 
+- **The OLM bundle now grants the Lease permissions that leader election needs (#419).** The CSV
+  passed `--leader-elect` but granted nothing on `leases`, so the manager never became leader and no
+  controller started, while the pod still showed `Running`. Every release with a bundle, v0.4.0 to
+  v0.7.0, is affected; there, add a Role in the operator's namespace granting `get`, `create` and
+  `update` on `leases`, and bind it to the `ntn-operators-controller-manager` ServiceAccount.
+
 - **Two `SatelliteEphemeris` objects with long names no longer contend for one durable OMM cache
   ConfigMap.** The cache name was `<cr-name>-omm-cache` with the name truncated to fit the 253-char
   limit, so every CR sharing a 243-character prefix mapped onto the *same* object. The owner-UID
