@@ -1625,7 +1625,13 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	// Run pass prediction from the CURRENT time, not fetchResult.FetchedAt: pass windows
 	// are "upcoming contact opportunities", and on a cached serve FetchedAt can be up to
 	// effectiveInterval (2–24h) in the past, which would start the window stale (#200-C3).
-	passes, err := ephemeris.PredictPasses(ctx, predictable(now, fetchResult.OMMs), stations, minEl, horizon, noradFilter, now)
+	selected := ephemeris.FilterOMMs(fetchResult.OMMs, noradFilter)
+	usable := predictable(now, selected)
+	// Zero windows from nothing usable would read as "no contact" to NTNSlice, not "unknown".
+	if len(usable) == 0 && len(selected) > 0 {
+		return "", newPredictionError(reasonPredictionComputationFailed, errors.New("no element set has a usable epoch"))
+	}
+	passes, err := ephemeris.PredictPasses(ctx, usable, stations, minEl, horizon, noradFilter, now)
 	if err != nil {
 		return "", newPredictionError(reasonPredictionComputationFailed, fmt.Errorf("computing passes: %w", err))
 	}

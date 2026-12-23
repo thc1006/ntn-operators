@@ -55,19 +55,20 @@ func TestPredictPassesSkipsImpossibleEpochs(t *testing.T) {
 		_, err := r.predictPasses(context.Background(), eph,
 			ephemeris.GPFetchResult{OMMs: []sgp4.OMM{omm}}, now)
 		if err != nil {
-			t.Fatalf("epoch %s: %v", epoch, err)
+			return -1
 		}
 		return len(eph.Status.NextPassWindows)
 	}
 
 	for _, epoch := range []string{"2026-05-31T00:00:00", "2026-01-01T00:00:00"} {
-		if passes(epoch) == 0 {
+		if passes(epoch) <= 0 {
 			t.Errorf("epoch %s: no passes, want some", epoch)
 		}
 	}
 	for _, epoch := range []string{"2400-01-01T00:00:00", "1500-01-01T00:00:00", "2026-06-03T00:00:00"} {
-		if n := passes(epoch); n != 0 {
-			t.Errorf("epoch %s: %d passes, want none", epoch, n)
+		// The only element set is unusable, so the prediction fails rather than finding none.
+		if n := passes(epoch); n != -1 {
+			t.Errorf("epoch %s: got %d passes, want an error", epoch, n)
 		}
 	}
 }
