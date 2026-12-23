@@ -484,6 +484,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A new SatelliteEphemeris no longer reports zero satellites after a restart.** Restoring one
+  object's cache also restored the HTTP validators for its URL, so another object on that URL got a
+  304 and had no data to go with it. It now fetches the body.
 - **The `SpaceTrack` source can read Space-Track's responses.** Space-Track writes every number as a
   string and the parser accepted only bare numbers, so no response from the service parsed. All
   releases are affected.

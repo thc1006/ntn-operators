@@ -1814,6 +1814,11 @@ func fetchFailServeReason(fetchErr error) string {
 	return reasonFetchFailedServingCache
 }
 
+// fullFetcher is implemented by a GPFetcher that can skip its cache validators.
+type fullFetcher interface {
+	FetchFull(ctx context.Context, url string) (ephemeris.GPFetchResult, error)
+}
+
 // obtainOMMs resolves the OMM data for this reconcile (Step 4b/5). It returns the
 // outcome plus an optional early Reconcile result: non-nil when the caller must
 // return immediately — an insecure-URL rejection (I-21) or a cold-cache fetch
@@ -1841,6 +1846,12 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 
 	fetchStart := time.Now()
 	result, fetchErr := fetcher.Fetch(ctx, eph.Spec.Source.URL)
+	// Validators restored for another object answer 304 with nothing this one can use.
+	if full, ok := fetcher.(fullFetcher); ok && fetchErr == nil && result.NotModified && len(result.OMMs) == 0 {
+		if _, cached := r.matchingCache(req.NamespacedName, eph); !cached {
+			result, fetchErr = full.FetchFull(ctx, eph.Spec.Source.URL)
+		}
+	}
 	fetchStatus := "success"
 	if fetchErr != nil {
 		fetchStatus = "error"
