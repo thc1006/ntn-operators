@@ -109,8 +109,8 @@ type PrometheusMetricsSource struct {
 	// PromQL fetch; the controller issues up to three fetches per
 	// reconcile (one per metric), so the upper bound for a Read is
 	// roughly 3x this value. Defaults to 2s when unset.
-	// +kubebuilder:validation:Format=duration
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="type(duration(self)) == google.protobuf.Duration",message="must be a duration such as 30s, 5m or 1h30m"
 	QueryTimeout *metav1.Duration `json:"queryTimeout,omitempty"`
 
 	// queries holds the PromQL expressions for each observable metric.
@@ -198,7 +198,6 @@ type FailoverPolicy struct {
 	// here, so admission bounds it to [0s, 24h] (24h is a fat-finger ceiling, far
 	// above any LEO-pass-relative value).
 	// +kubebuilder:default="60s"
-	// +kubebuilder:validation:Format=duration
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('24h')",message="switchbackDelay must be a non-negative duration no greater than 24h"
 	SwitchbackDelay metav1.Duration `json:"switchbackDelay,omitempty"`
 
@@ -246,7 +245,6 @@ type FailoverPolicy struct {
 	// it; 30s–120s is a sane range relative to a LEO pass. A negative value would
 	// silently disable the dwell (elapsed < negative is never true), so admission
 	// bounds it to [0s, 24h].
-	// +kubebuilder:validation:Format=duration
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('24h')",message="minTerrestrialDwell must be a non-negative duration no greater than 24h"
 	// +optional
 	MinTerrestrialDwell metav1.Duration `json:"minTerrestrialDwell,omitempty"`
@@ -267,7 +265,7 @@ type QoSMapping struct {
 	// maxLatencyBudget is the maximum acceptable latency including
 	// satellite propagation delay.
 	// +kubebuilder:default="150ms"
-	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="type(duration(self)) == google.protobuf.Duration",message="must be a duration such as 30s, 5m or 1h30m"
 	MaxLatencyBudget metav1.Duration `json:"maxLatencyBudget,omitempty"`
 }
 

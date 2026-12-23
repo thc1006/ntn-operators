@@ -333,6 +333,7 @@ monitoring defines health check parameters.
           healthCheckInterval is how often to check ground station health. A positive value below 5s
 is treated as 5s, and zero or less as 30s.<br/>
           <br/>
+            <i>Validations</i>:<li>type(duration(self)) == google.protobuf.Duration: must be a duration such as 30s, 5m or 1h30m</li>
             <i>Default</i>: 30s<br/>
         </td>
         <td>false</td>
@@ -2510,7 +2511,6 @@ silently disable the dwell (elapsed < negative is never true), so admission
 bounds it to [0s, 24h].<br/>
           <br/>
             <i>Validations</i>:<li>duration(self) >= duration('0s') && duration(self) <= duration('24h'): minTerrestrialDwell must be a non-negative duration no greater than 24h</li>
-            <i>Format</i>: duration<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2537,7 +2537,6 @@ here, so admission bounds it to [0s, 24h] (24h is a fat-finger ceiling, far
 above any LEO-pass-relative value).<br/>
           <br/>
             <i>Validations</i>:<li>duration(self) >= duration('0s') && duration(self) <= duration('24h'): switchbackDelay must be a non-negative duration no greater than 24h</li>
-            <i>Format</i>: duration<br/>
             <i>Default</i>: 60s<br/>
         </td>
         <td>false</td>
@@ -2764,7 +2763,7 @@ PromQL fetch; the controller issues up to three fetches per
 reconcile (one per metric), so the upper bound for a Read is
 roughly 3x this value. Defaults to 2s when unset.<br/>
           <br/>
-            <i>Format</i>: duration<br/>
+            <i>Validations</i>:<li>type(duration(self)) == google.protobuf.Duration: must be a duration such as 30s, 5m or 1h30m</li>
         </td>
         <td>false</td>
       </tr></tbody>
@@ -2836,7 +2835,7 @@ qosMapping defines QoS parameter mapping between paths.
           maxLatencyBudget is the maximum acceptable latency including
 satellite propagation delay.<br/>
           <br/>
-            <i>Format</i>: duration<br/>
+            <i>Validations</i>:<li>type(duration(self)) == google.protobuf.Duration: must be a duration such as 30s, 5m or 1h30m</li>
             <i>Default</i>: 150ms<br/>
         </td>
         <td>false</td>
@@ -3325,7 +3324,7 @@ source defines where to fetch GP (General Perturbations) data.
           refreshInterval is how often to re-fetch GP data.
 CelesTrak updates every 2 hours; setting this below 2h wastes bandwidth.<br/>
           <br/>
-            <i>Format</i>: duration<br/>
+            <i>Validations</i>:<li>type(duration(self)) == google.protobuf.Duration: must be a duration such as 30s, 5m or 1h30m</li>
             <i>Default</i>: 4h<br/>
         </td>
         <td>true</td>
@@ -3430,6 +3429,7 @@ to compute pass windows against.<br/>
         <td>
           horizon is how far into the future to predict passes.<br/>
           <br/>
+            <i>Validations</i>:<li>type(duration(self)) == google.protobuf.Duration: must be a duration such as 30s, 5m or 1h30m</li>
             <i>Default</i>: 24h<br/>
         </td>
         <td>false</td>

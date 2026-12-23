@@ -47,7 +47,7 @@ type EphemerisSource struct {
 	// refreshInterval is how often to re-fetch GP data.
 	// CelesTrak updates every 2 hours; setting this below 2h wastes bandwidth.
 	// +kubebuilder:default="4h"
-	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="type(duration(self)) == google.protobuf.Duration",message="must be a duration such as 30s, 5m or 1h30m"
 	RefreshInterval metav1.Duration `json:"refreshInterval"`
 
 	// credentials is a reference to a Secret containing auth credentials
@@ -113,6 +113,7 @@ type PassPredictionSpec struct {
 
 	// horizon is how far into the future to predict passes.
 	// +kubebuilder:default="24h"
+	// +kubebuilder:validation:XValidation:rule="type(duration(self)) == google.protobuf.Duration",message="must be a duration such as 30s, 5m or 1h30m"
 	Horizon metav1.Duration `json:"horizon,omitempty"`
 }
 

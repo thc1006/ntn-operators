@@ -89,6 +89,7 @@ type MonitoringSpec struct {
 	// healthCheckInterval is how often to check ground station health. A positive value below 5s
 	// is treated as 5s, and zero or less as 30s.
 	// +kubebuilder:default="30s"
+	// +kubebuilder:validation:XValidation:rule="type(duration(self)) == google.protobuf.Duration",message="must be a duration such as 30s, 5m or 1h30m"
 	HealthCheckInterval metav1.Duration `json:"healthCheckInterval,omitempty"`
 
 	// endpoint is the monitoring endpoint of the ground station agent.
