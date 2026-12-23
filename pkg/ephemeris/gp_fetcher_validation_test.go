@@ -44,7 +44,11 @@ func TestValidOMM(t *testing.T) {
 		{"inclination 180 (retrograde) is ok", func(o *sgp4.OMM) { o.Inclination = 180 }, true},
 		{"mean motion 0", func(o *sgp4.OMM) { o.MeanMotion = 0 }, false},
 		{"mean motion negative", func(o *sgp4.OMM) { o.MeanMotion = -1 }, false},
-		{"large but finite angles are ok (SGP4 normalises)", func(o *sgp4.OMM) { o.MeanAnomaly = 359.999 }, true},
+		{"angle just under a turn is ok", func(o *sgp4.OMM) { o.MeanAnomaly = 359.999 }, true},
+		{"negative angle within a turn is ok", func(o *sgp4.OMM) { o.RAOfAscNode = -90 }, true},
+		{"argument of pericenter past a turn", func(o *sgp4.OMM) { o.ArgOfPericenter = 1e300 }, false},
+		{"RAAN past a turn", func(o *sgp4.OMM) { o.RAOfAscNode = 361 }, false},
+		{"mean anomaly past a turn", func(o *sgp4.OMM) { o.MeanAnomaly = -361 }, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

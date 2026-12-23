@@ -477,6 +477,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Element sets with an orbit angle over 360 degrees are dropped.** The SGP4 library does not
+  reduce angles, so an absurd value left the satellite standing still.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 

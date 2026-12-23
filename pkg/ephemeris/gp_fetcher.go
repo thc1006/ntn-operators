@@ -395,9 +395,9 @@ func filterValidOMMs(log logr.Logger, omms []sgp4.OMM) []sgp4.OMM {
 
 // validOMM reports why an OMM's orbital elements are unusable, or nil when they are sound. SGP4 would
 // otherwise turn a non-finite or out-of-range set into NaN/garbage positions (eccentricity >= 1 is a
-// non-elliptical orbit SGP4 does not model; a non-positive mean motion is a malformed set). Angles are
-// only checked for finiteness — SGP4 normalises them modulo 360°. Epoch validity is NOT re-checked here:
-// the controller's source-epoch freshness/future-skew gate already rejects an absurd or stale epoch.
+// non-elliptical orbit SGP4 does not model; a non-positive mean motion is a malformed set). Angles must
+// be within a turn: the library does not reduce them, and a huge one freezes the satellite. Epoch
+// validity is NOT re-checked here: the controller's source-epoch gate already rejects an absurd epoch.
 func validOMM(o sgp4.OMM) error {
 	for _, e := range []struct {
 		name string
@@ -419,6 +419,9 @@ func validOMM(o sgp4.OMM) error {
 	}
 	if o.Inclination < 0 || o.Inclination > 180 {
 		return fmt.Errorf("INCLINATION %v outside [0,180]", o.Inclination)
+	}
+	if a := max(math.Abs(o.RAOfAscNode), math.Abs(o.ArgOfPericenter), math.Abs(o.MeanAnomaly)); a > 360 {
+		return fmt.Errorf("an orbit angle of %v degrees is over one turn", a)
 	}
 	return nil
 }
