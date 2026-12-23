@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thc1006/ntn-operators/pkg/netutil"
 )
 
 func TestClientPool_RefusesAnOversizedResponse(t *testing.T) {
@@ -42,7 +44,8 @@ func TestClientPool_RefusesAnOversizedResponse(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			c, err := NewClientPool().Get(srv.URL)
+			allow := netutil.ParseEndpointAllowlist("127.0.0.1")
+			c, err := NewClientPool(WithSafeClient(allow)).Get(srv.URL)
 			if err != nil {
 				t.Fatal(err)
 			}

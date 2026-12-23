@@ -136,8 +136,7 @@ func (c *promClient) Query(ctx context.Context, q string, ts time.Time) (model.V
 	return v, netutil.RedactURLError(err)
 }
 
-// A query here answers with one sample. client_golang reads the whole body into
-// memory, so anything this large is refused.
+// client_golang buffers the whole reply, and one sample never needs 1 MiB.
 const maxResponseBytes = 1 << 20
 
 var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
