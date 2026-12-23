@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
+  whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
+  after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
+- **Outbound clients accept at most 64 KiB of response headers.** net/http allows 10 MiB by default,
+  and 9 MiB of headers allocated 109 MiB in a test, against a 128Mi limit. This covers orbit data,
+  health checks, Prometheus queries and the gNB handshake.
+- **A positive `monitoring.healthCheckInterval` below 5s is treated as 5s.** Any positive value was taken, so
+  one GroundStationLifecycle could make the operator call its endpoint without pause.
 - **The operator's ClusterRole drops verbs it never used.** It could create, delete and patch all
   four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
   NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants

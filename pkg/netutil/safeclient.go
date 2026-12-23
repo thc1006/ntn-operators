@@ -212,6 +212,9 @@ func safeDialContext(
 	}
 }
 
+// net/http's 10 MiB default lets one reply outgrow the manager's memory limit.
+const MaxResponseHeaderBytes = 64 << 10
+
 // NewSafeHTTPClient creates an HTTP client that rejects connections to
 // private/reserved IP addresses at the TCP dial level, preventing SSRF
 // even against DNS rebinding attacks.
@@ -236,6 +239,7 @@ func NewSafeHTTPClient(timeout time.Duration, opts ...Option) *http.Client {
 	// the guard must not be bypassable. (Trade-off: this client ignores egress-proxy env;
 	// an opt-in proxy that re-validates the CONNECT target would be a future enhancement.)
 	transport.Proxy = nil
+	transport.MaxResponseHeaderBytes = MaxResponseHeaderBytes
 
 	return &http.Client{
 		Timeout:   timeout,
