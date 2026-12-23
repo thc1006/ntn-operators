@@ -477,6 +477,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
+  crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
+  or reported them an hour late that day. Prediction now runs in UTC.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 
