@@ -26,11 +26,12 @@ import (
 	"github.com/thc1006/ntn-operators/pkg/netutil"
 )
 
+const maxPooledClients = 256
+
 // ClientPool deduplicates prometheus/client_golang clients by endpoint URL.
 // Multiple NTNSlice CRs that point at the same Prometheus share a single
-// HTTP transport and its underlying connection pool. The pool has no LRU
-// eviction: cluster Prometheus endpoints are few and long-lived, so the
-// cost of unbounded growth is bounded in practice.
+// HTTP transport and its underlying connection pool. Endpoints come from
+// NTNSlice specs, so the pool holds at most maxPooledClients of them.
 //
 // Lookup uses a double-checked read-then-upgrade pattern so a slow build
 // path (e.g., future TLS certificate loading) does not serialise unrelated
@@ -102,6 +103,13 @@ func (p *ClientPool) Get(endpoint string) (QueryClient, error) {
 	defer p.mu.Unlock()
 	if existing, ok := p.clients[endpoint]; ok {
 		return existing, nil
+	}
+	// Any one will do: a dropped client costs nothing to build again.
+	for other := range p.clients {
+		if len(p.clients) < maxPooledClients {
+			break
+		}
+		delete(p.clients, other)
 	}
 	p.clients[endpoint] = built
 	return built, nil

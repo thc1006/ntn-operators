@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
   NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants
   get, create and update on Leases.
+- **Caches keyed by URLs from CRs are now capped.** The CelesTrak fetcher kept every URL it had
+  ever fetched, with its parsed data, and the Prometheus pool kept every endpoint. The fetcher now
+  drops the least recently used, and the pool an arbitrary one. ETag and Last-Modified values over
+  1 KiB together are not kept.
 - **A GP response takes far less memory to parse.** The body was read whole and parsed as one
   array, and a parsed element set takes far more memory than a short JSON object, so a few megabytes
   were enough to pass the 128Mi limit. Element sets are now decoded one at a time: at most 60,000,
