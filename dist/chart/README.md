@@ -28,7 +28,7 @@ This chart installs four Custom Resource Definitions:
 | `manager.image.tag` | string | `v0.7.0` | Image tag |
 | `manager.image.pullPolicy` | string | `IfNotPresent` | Image pull policy |
 | `manager.args` | list | `[--leader-elect]` | Extra args passed to the manager binary |
-| `manager.goMemLimit` | string | `90MiB` | `GOMEMLIMIT`; keep near 70% of the memory limit |
+| `manager.goMemLimit` | string | `80MiB` | `GOMEMLIMIT`; keep about 48 MiB under the memory limit |
 | `manager.env` | list | `[]` | Environment variables |
 | `manager.envOverrides` | object | `{}` | Env overrides (`--set manager.envOverrides.VAR=value`) |
 | `manager.imagePullSecrets` | list | `[]` | Image pull secrets |
@@ -58,7 +58,7 @@ This chart installs four Custom Resource Definitions:
 ```yaml
 manager:
   replicas: 2
-  goMemLimit: 180MiB  # about 70% of the memory limit below
+  goMemLimit: 180MiB  # raise it with the memory limit below
   resources:
     limits:
       cpu: "1"

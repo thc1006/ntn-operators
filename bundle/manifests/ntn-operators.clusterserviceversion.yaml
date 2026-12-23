@@ -187,7 +187,7 @@ spec:
                       - --health-probe-bind-address=:8081
                     env:
                       - name: GOMEMLIMIT
-                        value: 90MiB
+                        value: 80MiB
                     ports:
                       - containerPort: 8081
                         name: health

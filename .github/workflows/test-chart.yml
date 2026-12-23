@@ -144,9 +144,9 @@ jobs:
           set -euo pipefail
           t() { ./bin/helm template t ./dist/chart -s templates/manager/manager.yaml "$@" | grep -A1 -- '- name: GOMEMLIMIT'; }
           got=$(t)
-          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "90MiB"' ] || { echo "FAIL: default rendered $got"; exit 1; }
+          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "80MiB"' ] || { echo "FAIL: default rendered $got"; exit 1; }
           got=$(t --set 'manager.env[0].name=A,manager.envOverrides.B=1')
-          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "90MiB"' ] || { echo "FAIL: other env rendered $got"; exit 1; }
+          [ "$got" = $'        - name: GOMEMLIMIT\n          value: "80MiB"' ] || { echo "FAIL: other env rendered $got"; exit 1; }
           # A values file gives Helm a float64 here; --set would not.
           got=$(t -f - <<<'manager: {goMemLimit: 94371840}')
           [ "$got" = $'        - name: GOMEMLIMIT\n          value: "94371840"' ] || { echo "FAIL: a number rendered $got"; exit 1; }

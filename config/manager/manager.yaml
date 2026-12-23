@@ -95,9 +95,9 @@ spec:
             cpu: 10m
             memory: 64Mi
         env:
-        # Go's soft limit, kept near 70% of the memory limit above.
+        # Leaves room under the 128Mi limit for the binary's own pages.
         - name: GOMEMLIMIT
-          value: 90MiB
+          value: 80MiB
         volumeMounts: []
       volumes: []
       serviceAccountName: controller-manager

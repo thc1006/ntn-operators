@@ -31,10 +31,10 @@ manager:
   ##
   maxConcurrentReconciles: 1
 
-  ## GOMEMLIMIT, kept near 70% of resources.limits.memory. GOMEMLIMIT in env or envOverrides
-  ## replaces it, and "" leaves it unset.
+  ## GOMEMLIMIT. Keep it about 48 MiB under resources.limits.memory, room the binary's own
+  ## pages need. GOMEMLIMIT in env or envOverrides replaces it, and "" leaves it unset.
   ##
-  goMemLimit: 90MiB
+  goMemLimit: 80MiB
 
   ## Environment variables
   ##
