@@ -191,6 +191,7 @@ type GPFetchResult struct {
 	SatelliteCount int
 	FetchedAt      time.Time
 	NotModified    bool // true when server returned 304 (ETag matched)
+	Reused         bool // answered from memory; the source was not asked
 	// ETag / LastModified are the origin's cache validators for this body, surfaced so a
 	// caller can persist them and re-seed a cold fetcher (SeedConditionalCache) after a
 	// restart — making the first post-restart fetch a conditional GET, not a full download.
@@ -210,8 +211,7 @@ type GPFetcher interface {
 // re-derive time-dependent data (e.g., pass predictions) even when
 // upstream data has not changed.
 type CelesTrakFetcher struct {
-	// MinDownloadInterval answers a URL confirmed this recently from memory, so objects that
-	// share a URL do not each download it. Zero always asks the source.
+	// A URL confirmed this recently is answered from memory; zero disables that.
 	MinDownloadInterval time.Duration
 
 	httpClient *http.Client
@@ -219,8 +219,7 @@ type CelesTrakFetcher struct {
 	now        func() time.Time // test clock; nil means time.Now
 }
 
-// CelesTrakUpdateInterval is how often CelesTrak updates GP data. Its usage policy asks for
-// one download per update.
+// CelesTrakUpdateInterval is how often CelesTrak updates GP data.
 const CelesTrakUpdateInterval = 2 * time.Hour
 
 // NewCelesTrakFetcher creates a new fetcher with the given HTTP client.
@@ -273,7 +272,7 @@ func (f *CelesTrakFetcher) FetchFull(ctx context.Context, url string) (GPFetchRe
 
 // recent returns the cached body of a URL confirmed within MinDownloadInterval.
 func (f *CelesTrakFetcher) recent(e gpCacheEntry) (GPFetchResult, bool) {
-	if e.omms == nil || f.time().Sub(e.confirmed) >= f.MinDownloadInterval {
+	if len(e.omms) == 0 || f.time().Sub(e.confirmed) >= f.MinDownloadInterval {
 		return GPFetchResult{}, false
 	}
 	return GPFetchResult{
@@ -282,6 +281,7 @@ func (f *CelesTrakFetcher) recent(e gpCacheEntry) (GPFetchResult, bool) {
 		FetchedAt:      e.confirmed,
 		ETag:           e.etag,
 		LastModified:   e.lastModified,
+		Reused:         true,
 	}, true
 }
 
@@ -328,10 +328,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 		// cached.omms is empty when only the validators were restored into a cold fetcher
 		// (SeedConditionalCache seeds no body); the reconciler then re-serves its own
 		// per-CR cache for THIS object, which is why the body is not seeded here.
-		if cached.omms != nil {
-			cached.confirmed = now
-			f.cache.put(url, cached)
-		}
+		f.cache.confirm(url, cached, now)
 		return GPFetchResult{
 			OMMs:           cached.omms,
 			SatelliteCount: len(cached.omms),

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -422,5 +423,33 @@ func TestPropagationInputHash_DedupesNoradIDs(t *testing.T) {
 	dup.Satellites.NoradIDs = []int{200, 25544, 25544, 200}
 	if propagationInputHash(base) != propagationInputHash(dup) {
 		t.Fatal("duplicate NORAD IDs select the same satellites and must hash identically")
+	}
+}
+
+func TestReconcile_ReusedDownloadIsNotReportedAsAFetch(t *testing.T) {
+	ctx := context.Background()
+	r, cli, key, fetcher := ephForContinuity(t, "eph-reused")
+	r.ommCache.Delete(key) // a new object, answered from another one's download
+	recorder := events.NewFakeRecorder(10)
+	r.Recorder = recorder
+	fetcher.result = ephemeris.GPFetchResult{
+		OMMs: []sgp4.OMM{issOMMForTest()}, SatelliteCount: 1, FetchedAt: time.Now().Add(-time.Hour), Reused: true,
+	}
+
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	got := &ntnv1alpha1.SatelliteEphemeris{}
+	if err := cli.Get(ctx, key, got); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, ntnv1alpha1.ConditionGPDataFetched)
+	if cond == nil || cond.Reason != "CachedRepropagation" || len(got.Status.PropagatedStates) != 1 {
+		t.Errorf("condition %+v, %d states", cond, len(got.Status.PropagatedStates))
+	}
+	for len(recorder.Events) > 0 {
+		if e := <-recorder.Events; strings.Contains(e, "GPDataFetched") {
+			t.Errorf("event for a source that was not asked: %s", e)
+		}
 	}
 }

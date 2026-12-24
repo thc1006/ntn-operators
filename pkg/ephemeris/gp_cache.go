@@ -63,6 +63,16 @@ func (c *gpCache) put(url string, e gpCacheEntry) {
 	c.store(url, e)
 }
 
+// confirm dates a 304, unless a newer body replaced the one whose validators were sent.
+func (c *gpCache) confirm(url string, sent gpCacheEntry, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[url]; ok && e.etag == sent.etag && e.lastModified == sent.lastModified {
+		e.confirmed = at
+		c.store(url, e)
+	}
+}
+
 // seed adds restored validators without replacing ones learned from a live response.
 func (c *gpCache) seed(url, etag, lastModified string) {
 	c.mu.Lock()
