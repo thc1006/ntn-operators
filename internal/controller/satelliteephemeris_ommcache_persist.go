@@ -55,7 +55,7 @@ const (
 	// post-restart fetch is a conditional GET (304), not a full re-download.
 	ommCacheAnnETag         = "ntn.operators.dev/omm-etag"
 	ommCacheAnnLastModified = "ntn.operators.dev/omm-last-modified"
-	ommCacheAnnSelection    = "ntn.operators.dev/omm-selection" // selectionKey the payload was cut for
+	ommCacheAnnSelection    = "ntn.operators.dev/omm-selection" // cacheSelection of the payload
 	ommCacheAnnMAC          = "ntn.operators.dev/omm-mac"       // ommCacheMAC, ADR 0014
 
 	ommCacheConfigMapSuffix = "-omm-cache"
@@ -124,6 +124,13 @@ func selectionKey(spec ntnv1alpha1.SatelliteEphemerisSpec) string {
 	ids := slices.Clone(spec.Satellites.NoradIDs)
 	slices.Sort(ids)
 	return fmt.Sprint(slices.Compact(ids))
+}
+
+// redateCapped reports whether a capped payload's fetched-at is too old to stand for the last
+// download, which paces the full download after a restart.
+func redateCapped(selection string, cm *corev1.ConfigMap, fetchedAt time.Time) bool {
+	stored, _ := time.Parse(time.RFC3339Nano, cm.Annotations[ommCacheAnnFetchedAt])
+	return selection == cappedSelection && fetchedAt.Sub(stored) >= minRefreshInterval
 }
 
 // ommCachePayload is the tracked, capped set propagateStates would use (never the full GP
@@ -204,7 +211,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 		if ommCacheMACValid(macKey, cm) && cm.Labels[ommCacheLabelKey] == ommCacheLabelValue &&
 			cm.Annotations[ommCacheAnnDigest] == digest &&
 			cm.Annotations[ommCacheAnnUID] == string(eph.UID) && cm.Annotations[ommCacheAnnFetchKey] == fetchKey &&
-			cm.Annotations[ommCacheAnnSelection] == selection {
+			cm.Annotations[ommCacheAnnSelection] == selection && !redateCapped(selection, cm, result.FetchedAt) {
 			return // unchanged and intact; fetched-at stays at the first fetch of this payload
 		}
 		stampOMMCache(cm, eph, fetchKey, digest, selection, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)

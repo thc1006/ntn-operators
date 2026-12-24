@@ -483,7 +483,7 @@ func (f *notModifiedFetcher) FetchFull(context.Context, string) (ephemeris.GPFet
 	return f.full, nil
 }
 
-// A restored subset counts as fresh only if it was cut, whole, for what the object selects.
+// A subset that is capped, or cut for another selection, is downloaded again after 2 hours.
 func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
 	sch := ommCacheScheme(t)
 	ctx := context.Background()
@@ -514,7 +514,8 @@ func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
 			age: 3 * time.Hour, fulls: 1, states: 1},
 		{name: "but not before the source may be asked again", feed: 2, before: []int{25544}, after: []int{40001},
 			age: time.Hour},
-		{name: "a capped subset is not whole", feed: 200, age: 3 * time.Hour, fulls: 1, states: 128},
+		{name: "128 satellites fit whole", feed: 128, age: 3 * time.Hour, states: 128},
+		{name: "129 do not", feed: 129, age: 3 * time.Hour, fulls: 1, states: 128},
 		{name: "a failed fetch still serves the subset", feed: 2, before: []int{25544}, after: []int{25544, 40001},
 			age: 3 * time.Hour, down: true, states: 1},
 	} {
@@ -535,10 +536,10 @@ func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
 		}
 
 		var fetcher ephemeris.GPFetcher
-		conditional := &notModifiedFetcher{full: feed(c.feed)}
+		conditional, down := &notModifiedFetcher{full: feed(c.feed)}, &mockGPFetcher{err: context.DeadlineExceeded}
 		fetcher = conditional
 		if c.down {
-			fetcher = &mockGPFetcher{err: context.DeadlineExceeded}
+			fetcher = down
 		}
 		r := &SatelliteEphemerisReconciler{
 			Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(20), OMMCacheKey: testOMMKey,
@@ -550,7 +551,8 @@ func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
 		if err := cli.Get(ctx, key, got); err != nil {
 			t.Fatal(err)
 		}
-		if conditional.fulls != c.fulls || conditional.conditional != 0 || len(got.Status.PropagatedStates) != c.states {
+		if conditional.fulls != c.fulls || conditional.conditional != 0 || len(got.Status.PropagatedStates) != c.states ||
+			c.down && down.callCount() != 1 {
 			t.Errorf("%s: %d full and %d conditional requests, %d states",
 				c.name, conditional.fulls, conditional.conditional, len(got.Status.PropagatedStates))
 		}
@@ -574,5 +576,37 @@ func TestOMMCache_PersistRecordsANewSelection(t *testing.T) {
 		if got := cm.Annotations[ommCacheAnnSelection]; got != selectionKey(eph.Spec) {
 			t.Errorf("noradIDs %v: recorded %q", ids, got)
 		}
+	}
+}
+
+// An unchanged capped payload is rewritten only to date a download 2 hours or more later.
+func TestOMMCache_CappedPayloadDatesTheLastDownload(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	eph := newOMMCacheEph("eph-date", "uid-date")
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
+	t0 := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	result := ommResultAt(t0)
+	for i := 1; i <= maxPropagatedStates; i++ {
+		o := result.OMMs[0]
+		o.NoradCatID = 40000 + i
+		result.OMMs = append(result.OMMs, o)
+	}
+	cm := &corev1.ConfigMap{}
+	writes, version := 0, ""
+	for _, after := range []time.Duration{0, time.Hour, 3 * time.Hour, 4 * time.Hour} {
+		result.FetchedAt = t0.Add(after)
+		r.persistOMMCache(ctx, eph, result, fetchInputKey(eph.Spec))
+		if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
+			t.Fatal(err)
+		}
+		if cm.ResourceVersion != version {
+			writes, version = writes+1, cm.ResourceVersion
+		}
+	}
+	got, want := cm.Annotations[ommCacheAnnFetchedAt], t0.Add(3*time.Hour).Format(time.RFC3339Nano)
+	if writes != 2 || got != want {
+		t.Errorf("%d writes, fetched-at %s; want 2 and %s", writes, got, want)
 	}
 }
