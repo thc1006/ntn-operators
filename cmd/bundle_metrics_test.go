@@ -85,3 +85,20 @@ func TestBundleMetricsObjects(t *testing.T) {
 		t.Error("bundle ClusterRole must not aggregate into other roles")
 	}
 }
+
+// Without honorLabels Prometheus renames the CR's namespace label to exported_namespace, and the
+// alerts read the operator's namespace instead.
+func TestServiceMonitorsHonorLabels(t *testing.T) {
+	for _, path := range []string{
+		"../config/prometheus/monitor.yaml",
+		"../dist/chart/templates/monitoring/servicemonitor.yaml",
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "\n      honorLabels: true\n") {
+			t.Errorf("%s: the endpoint does not set honorLabels: true", path)
+		}
+	}
+}

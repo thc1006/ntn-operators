@@ -512,6 +512,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Metrics and alerts now carry the object's namespace.** The ServiceMonitors did not set
+  `honorLabels`, so Prometheus moved each metric's `namespace` label to `exported_namespace` and put
+  the operator's namespace in its place. Alerts named the wrong namespace, and a successful cache
+  write could hide a failing one for an object of the same name in another namespace. Queries or
+  alert routing that read `exported_namespace`, or `namespace` as the operator's, need to change.
+
 - **A `manager.env` entry now keeps its `valueFrom`.** The chart rendered only `value`, so a reference
   to a Secret, ConfigMap or field became an empty variable, with no error. v0.1.0 to v0.7.0 are
   affected. Values that set both a non-empty `value` and `valueFrom` for one entry now fail to apply.
