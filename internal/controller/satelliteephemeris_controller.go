@@ -1899,7 +1899,9 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	if fetchErr != nil {
 		fetchStatus = "error"
 	}
-	ntnmetrics.GPFetchDuration.With(prometheus.Labels{"source_type": eph.Spec.Source.Type, "status": fetchStatus}).Observe(time.Since(fetchStart).Seconds())
+	if !result.Reused {
+		ntnmetrics.GPFetchDuration.With(prometheus.Labels{"source_type": eph.Spec.Source.Type, "status": fetchStatus}).Observe(time.Since(fetchStart).Seconds())
+	}
 
 	if fetchErr != nil {
 		// Fall back to the last-good OMMs for THIS source (fetchKey), not this spec
@@ -1966,7 +1968,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	// failover) can re-propagate through a sustained upstream outage. Best-effort; never fails
 	// the reconcile.
 	r.persistOMMCache(ctx, eph, result, fetchKey)
-	return ommFetchOutcome{result: result}, nil, nil
+	return ommFetchOutcome{result: result, reusedCache: result.Reused}, nil, nil
 }
 
 // classifyFetchError chooses the retry strategy for a failed GP fetch (findings.md

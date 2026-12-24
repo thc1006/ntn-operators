@@ -541,6 +541,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Zero passes with no satellite to predict now says why.** When the source had no near-Earth
   element set, or `spec.satellites.noradIDs` selected none, `PassesPredicted` read like a normal
   result. Its reason is now `NoTrackedSatellites`. It stays True, so NTNSlice behaves as before.
+- **Objects that share a CelesTrak URL now share one download.** CelesTrak updates GP data every
+  2 hours and asks for one download per update, but each SatelliteEphemeris fetched its URL for
+  itself. A body downloaded, or confirmed by a 304, in the last 2 hours is now reused, so a new or
+  recreated object on that URL does not download it again. That includes private mirrors.
 - **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
   or a failed login was sent again each time a station's health check woke the object. It is now
   held for the refresh interval, or 15 minutes after a failed login.

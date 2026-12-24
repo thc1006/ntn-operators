@@ -280,6 +280,8 @@ func main() {
 		netutil.WithPrivateHostAllowlist(netutil.ParseEndpointAllowlist(ephemerisAllowedPrivateHosts)),
 		netutil.WithRedirectHostAllowlist(ephemerisSourceAllowlist),
 	)
+	celesTrak := ephemeris.NewCelesTrakFetcher(gpHTTPClient)
+	celesTrak.MinDownloadInterval = ephemeris.CelesTrakUpdateInterval
 	spaceTrackFetcher := ephemeris.NewSpaceTrackFetcher(
 		netutil.NewSafeHTTPClient(30*time.Second),
 		"https://www.space-track.org",
@@ -289,7 +291,7 @@ func main() {
 		APIReader:               mgr.GetAPIReader(),
 		Scheme:                  mgr.GetScheme(),
 		Recorder:                controller.BoundEventNotes(mgr.GetEventRecorder("satelliteephemeris-controller")),
-		Fetcher:                 ephemeris.NewCelesTrakFetcher(gpHTTPClient),
+		Fetcher:                 celesTrak,
 		SpaceTrackFetcher:       spaceTrackFetcher,
 		SourceHostAllowlist:     ephemerisSourceAllowlist,
 		OMMCacheKey:             ommCacheKeyLoader(mgr, ommCacheKeySecret),
