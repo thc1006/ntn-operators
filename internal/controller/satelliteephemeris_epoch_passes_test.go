@@ -17,6 +17,7 @@ import (
 
 	"github.com/akhenakh/sgp4"
 	ntnv1alpha1 "github.com/thc1006/ntn-operators/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -69,6 +70,31 @@ func TestPredictPassesSkipsImpossibleEpochs(t *testing.T) {
 		// The only element set is unusable, so the prediction fails rather than finding none.
 		if n := passes(epoch); n != -1 {
 			t.Errorf("epoch %s: got %d passes, want an error", epoch, n)
+		}
+	}
+
+	// Zero passes with nothing to predict says so, and stays True so NTNSlice leaves the satellite.
+	omm := sgp4.OMM{NoradCatID: 25544, EpochStr: "2026-05-31T00:00:00", MeanMotion: 15.5, Inclination: 51.6}
+	for name, c := range map[string]struct {
+		omms     []sgp4.OMM
+		noradIDs []int
+	}{
+		"empty feed":                 {},
+		"no NORAD ID is in the feed": {omms: []sgp4.OMM{omm}, noradIDs: []int{1}},
+	} {
+		eph := &ntnv1alpha1.SatelliteEphemeris{
+			ObjectMeta: metav1.ObjectMeta{Name: "eph", Namespace: "ns"},
+			Spec: ntnv1alpha1.SatelliteEphemerisSpec{
+				Satellites:     &ntnv1alpha1.SatelliteSelector{NoradIDs: c.noradIDs},
+				PassPrediction: &ntnv1alpha1.PassPredictionSpec{GroundStations: []string{"gs"}},
+			},
+		}
+		if _, err := r.predictPasses(context.Background(), eph, ephemeris.GPFetchResult{OMMs: c.omms}, now); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := meta.FindStatusCondition(eph.Status.Conditions, ntnv1alpha1.ConditionPassesPredicted)
+		if got == nil || got.Status != metav1.ConditionTrue || got.Reason != "NoTrackedSatellites" {
+			t.Errorf("%s: condition %+v", name, got)
 		}
 	}
 }

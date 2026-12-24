@@ -1679,10 +1679,16 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 		// extra churn.
 		msg += fmt.Sprintf("; passPrediction.horizon clamped to %s", maxPassHorizon)
 	}
+	reason := "PredictionSucceeded"
+	if len(selected) == 0 {
+		// Still True: NTNSlice must go on reading no contact and leave a satellite path.
+		reason = "NoTrackedSatellites"
+		msg += "; no near-Earth element set is selected, check spec.satellites.noradIDs and the source"
+	}
 	changed := meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
 		Type:               ntnv1alpha1.ConditionPassesPredicted,
 		Status:             metav1.ConditionTrue,
-		Reason:             "PredictionSucceeded",
+		Reason:             reason,
 		Message:            msg,
 		ObservedGeneration: eph.Generation,
 	})
