@@ -53,6 +53,20 @@ var (
 	ErrAuthFailed = errors.New("authentication failed")
 )
 
+// HTTPStatusError is a source response with a status that no other error type covers.
+// It satisfies errors.Is(err, ErrBadResponse).
+type HTTPStatusError struct {
+	StatusCode int
+	URL        string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("%v: HTTP %d from %s", ErrBadResponse, e.StatusCode, e.URL)
+}
+
+// Unwrap lets errors.Is(err, ErrBadResponse) match.
+func (e *HTTPStatusError) Unwrap() error { return ErrBadResponse }
+
 // userAgent is a descriptive User-Agent as required by CelesTrak's usage policy
 // (machine-to-machine clients must identify themselves). findings.md I-19b/N-7.
 const userAgent = "ntn-operators/0.6 (+https://github.com/thc1006/ntn-operators)"
@@ -373,7 +387,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 		}
 
 	default:
-		return GPFetchResult{}, fmt.Errorf("%w: HTTP %d from %s", ErrBadResponse, resp.StatusCode, url)
+		return GPFetchResult{}, &HTTPStatusError{StatusCode: resp.StatusCode, URL: url}
 	}
 }
 

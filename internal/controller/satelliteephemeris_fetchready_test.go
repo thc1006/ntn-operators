@@ -47,8 +47,10 @@ func TestReconcile_GPFetchReady_TracksUsableData(t *testing.T) {
 	}
 	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).WithStatusSubresource(eph).Build()
 	fetcher := &mockGPFetcher{err: errors.New("connection refused")}
+	now := time.Now()
 	r := &SatelliteEphemerisReconciler{
 		Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(10), Fetcher: fetcher,
+		Now: func() time.Time { return now },
 	}
 	key := types.NamespacedName{Name: "eph-fetchready", Namespace: "default"}
 	labels := prometheus.Labels{"namespace": "default", "ephemeris": "eph-fetchready"}
@@ -61,6 +63,7 @@ func TestReconcile_GPFetchReady_TracksUsableData(t *testing.T) {
 	}
 
 	// 2) The fetch recovers → usable data → readiness 1 (clears the prior 0).
+	now = now.Add(time.Minute) // past the first retry delay
 	fetcher.err = nil
 	fetcher.result = ephemeris.GPFetchResult{SatelliteCount: 1, FetchedAt: time.Now()}
 	_, _ = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
