@@ -185,6 +185,48 @@ func TestFetchRetryDelay_PerErrorClass(t *testing.T) {
 	if got := fetchRetryDelay(errors.New("boom"), interval, 50); got != interval {
 		t.Errorf("transient fetch delay must cap at the refresh interval, got %s", got)
 	}
+	status := func(code int) error { return &ephemeris.HTTPStatusError{StatusCode: code} }
+	for _, c := range []struct {
+		code, failures int
+		want           time.Duration
+	}{
+		{404, 1, interval}, {400, 1, interval}, {301, 1, interval}, {408, 1, time.Minute}, {401, 2, 2 * time.Minute},
+		{500, 1, serverErrorBackoff}, {503, 3, serverErrorBackoff}, {503, 6, 32 * time.Minute},
+	} {
+		if got := fetchRetryDelay(status(c.code), interval, c.failures); got != c.want {
+			t.Errorf("HTTP %d after %d failures: delay %s, want %s", c.code, c.failures, got, c.want)
+		}
+	}
+	if classifyFetchErrClass(status(404)) != fetchErrRejected || classifyFetchErrClass(status(503)) != fetchErrTransient {
+		t.Error("a 404 is a rejected request and a 503 is transient")
+	}
+	if reason, after, asError := classifyFetchError(status(404), interval); reason != "FetchFailed" || after != interval || asError {
+		t.Errorf("404: reason %s, requeue %s, returned as error %t", reason, after, asError)
+	}
+}
+
+func TestHoldFetch_CountsOneEpisode(t *testing.T) {
+	const interval = 4 * time.Hour
+	r := &SatelliteEphemerisReconciler{}
+	key := types.NamespacedName{Name: "eph", Namespace: "default"}
+	eph := &ntnv1alpha1.SatelliteEphemeris{ObjectMeta: metav1.ObjectMeta{UID: "a", Generation: 1}}
+	transient, unavailable := errors.New("boom"), &ephemeris.HTTPStatusError{StatusCode: 503}
+	hold := func(err error, want time.Duration) {
+		t.Helper()
+		if got := r.holdFetch(key, eph, err, interval); got != want {
+			t.Errorf("delay %s, want %s", got, want)
+		}
+	}
+	hold(transient, time.Minute)
+	hold(transient, 2*time.Minute)
+	eph.Generation = 2
+	hold(transient, time.Minute)
+	eph.UID = "b"
+	hold(transient, time.Minute)
+	hold(transient, 2*time.Minute)
+	hold(&ephemeris.HTTPStatusError{StatusCode: 404}, interval)
+	hold(transient, time.Minute)
+	hold(unavailable, serverErrorBackoff)
 }
 
 // TestReconcile_ExpiredCache_MissingSecret_KeepsPropagating is the REAL credential-outage
@@ -422,5 +464,15 @@ func TestPropagationInputHash_DedupesNoradIDs(t *testing.T) {
 	dup.Satellites.NoradIDs = []int{200, 25544, 25544, 200}
 	if propagationInputHash(base) != propagationInputHash(dup) {
 		t.Fatal("duplicate NORAD IDs select the same satellites and must hash identically")
+	}
+}
+
+func TestReconcile_ColdAuthFailureRequeuesAtItsRetryDelay(t *testing.T) {
+	r, _, key, fetcher := ephForContinuity(t, "eph-auth")
+	r.ommCache.Delete(key)
+	fetcher.err = ephemeris.ErrAuthFailed
+	res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
+	if err != nil || res.RequeueAfter != maxAuthRetryBackoff {
+		t.Errorf("requeue %s, err %v; want %s", res.RequeueAfter, err, maxAuthRetryBackoff)
 	}
 }

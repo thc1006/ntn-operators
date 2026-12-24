@@ -234,6 +234,12 @@ func (f *SpaceTrackFetcher) doLogin(ctx context.Context, username, password stri
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return fmt.Errorf("%w: SpaceTrack login rejected (HTTP %d)", ErrAuthFailed, resp.StatusCode)
 	}
+	if limited := rateLimited(resp, body); limited != nil {
+		return limited
+	}
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return &HTTPStatusError{StatusCode: resp.StatusCode, URL: loginURL}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("login returned HTTP %d", resp.StatusCode)
 	}
@@ -241,6 +247,20 @@ func (f *SpaceTrackFetcher) doLogin(ctx context.Context, username, password stri
 		return fmt.Errorf("%w: SpaceTrack rejected the credentials (Login=Failed)", ErrAuthFailed)
 	}
 	return nil
+}
+
+// rateLimited returns the error for a rate-limit answer, or nil. Space-Track also sends one as
+// a 500, told apart by its body.
+func rateLimited(resp *http.Response, body []byte) error {
+	if resp.StatusCode != http.StatusTooManyRequests && (resp.StatusCode != http.StatusInternalServerError ||
+		!bytes.Contains(bytes.ToLower(body), []byte("violated your query rate limit"))) {
+		return nil
+	}
+	return &RateLimitError{
+		RetryAfter: parseRetryAfter(resp.Header),
+		StatusCode: resp.StatusCode,
+		Snippet:    spaceTrackRateLimitMsg,
+	}
 }
 
 // loginBodyIndicatesFailure reports whether a HTTP-200 Space-Track login response
@@ -317,25 +337,22 @@ func (f *SpaceTrackFetcher) doFetchGP(ctx context.Context, gpURL string) ([]sgp4
 		// Space-Track signals a query-rate-limit violation with HTTP 500 and a body
 		// containing "violated your query rate limit" — NOT 429. Only that specific
 		// 500 is a rate limit; any other 500 is a genuine server error. I-19b.
+		// The authenticated body is inspected but never reflected into the CR (#222 review).
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		if bytes.Contains(bytes.ToLower(body), []byte("violated your query rate limit")) {
-			// Fixed message — the authenticated body is inspected for the sentinel but NOT
-			// reflected into the CR (#222 review).
-			return nil, &RateLimitError{
-				RetryAfter: parseRetryAfter(resp.Header),
-				StatusCode: resp.StatusCode,
-				Snippet:    spaceTrackRateLimitMsg,
-			}
+		if limited := rateLimited(resp, body); limited != nil {
+			return nil, limited
 		}
-		return nil, fmt.Errorf("%w: HTTP 500 from %s", ErrBadResponse, gpURL)
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode, URL: gpURL}
 
 	case http.StatusUnauthorized:
 		_, _ = io.Copy(io.Discard, resp.Body)
 		f.loggedIn = false
-		return nil, fmt.Errorf("%w (HTTP 401)", errSessionExpired)
+		// The status error is what remains if a fresh login gets the same answer.
+		return nil, fmt.Errorf("%w: %w", errSessionExpired,
+			&HTTPStatusError{StatusCode: resp.StatusCode, URL: gpURL})
 
 	default:
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("%w: HTTP %d from %s", ErrBadResponse, resp.StatusCode, gpURL)
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode, URL: gpURL}
 	}
 }

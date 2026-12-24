@@ -538,6 +538,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
+- **A failed fetch is now retried less often.** CelesTrak's usage policy has machine clients stop
+  on an error response and firewalls those that keep going. A 404 or another 4xx from a data query
+  (not 401, 408 or 429) now waits one `refreshInterval`, and a 5xx at least 15 minutes. Without
+  cached data, DNS and network errors back off from 1 to 15 minutes; before, they were retried
+  after milliseconds at first and again on every station health check. A restart drops the delay,
+  and a 404 no longer counts as a reconcile error. A rate limit at Space-Track login now waits one
+  `refreshInterval`, and a failed login is requeued after 15 minutes instead of a whole interval.
 - **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
   or a failed login was sent again each time a station's health check woke the object. It is now
   held for the refresh interval, or 15 minutes after a failed login.
