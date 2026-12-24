@@ -7,7 +7,7 @@ Operational response for the alerts shipped in the chart's `PrometheusRule`
 
 An OLM install has neither the rules nor a ServiceMonitor. To add them you need the Prometheus
 Operator and a release after v0.7.0, whose bundle has the metrics Service and reader ClusterRole.
-Render both from a checkout of that release's tag:
+Render the rules and ServiceMonitor from a checkout of that release's tag:
 
 ```bash
 helm template ntn-operators dist/chart --set prometheus.enable=true -n <operator-namespace> \
