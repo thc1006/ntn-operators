@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	neturl "net/url"
 	"slices"
 	"sort"
@@ -101,7 +102,29 @@ type SatelliteEphemerisReconciler struct {
 type heldFetch struct {
 	uid        types.UID
 	generation int64
+	class      fetchErrClass
+	failures   int
 	until      time.Time
+}
+
+// holdFetch records when an object with no cache may ask its source again, and returns the
+// delay. Transient errors ramp as with a cache but stop at maxColdFetchBackoff.
+func (r *SatelliteEphemerisReconciler) holdFetch(
+	key types.NamespacedName, eph *ntnv1alpha1.SatelliteEphemeris, fetchErr error, effectiveInterval time.Duration,
+) time.Duration {
+	h := heldFetch{uid: eph.UID, generation: eph.Generation, class: classifyFetchErrClass(fetchErr), failures: 1}
+	if v, ok := r.fetchHold.Load(key); ok {
+		if p := v.(heldFetch); p.uid == h.uid && p.generation == h.generation && p.class == h.class {
+			h.failures = p.failures + 1
+		}
+	}
+	delay := fetchRetryDelay(fetchErr, effectiveInterval, h.failures)
+	if h.class == fetchErrTransient {
+		delay = min(delay, maxColdFetchBackoff)
+	}
+	h.until = r.now().Add(delay)
+	r.fetchHold.Store(key, h)
+	return delay
 }
 
 // now returns the injectable clock (r.Now) or time.Now() when unset.
@@ -715,6 +738,8 @@ type cachedFetch struct {
 	result   ephemeris.GPFetchResult
 	fetchKey string
 	uid      types.UID
+	// subsetOf is the cacheSelection of a restored subset; empty for a whole response.
+	subsetOf string
 
 	// nextFetchAttempt suppresses the UPSTREAM FETCH until this instant after a failure —
 	// INDEPENDENTLY of the reconcile cadence. Previously the fetch backoff WAS the reconcile
@@ -743,6 +768,27 @@ type cachedFetch struct {
 // A bounded re-probe recovers within minutes while staying far below any rate budget.
 const maxAuthRetryBackoff = 15 * time.Minute
 
+// serverErrorBackoff is the least CelesTrak's usage policy has a client wait after a 500 or 503.
+const serverErrorBackoff = 15 * time.Minute
+
+// maxColdFetchBackoff bounds the transient ramp while there is no data to serve.
+const maxColdFetchBackoff = 15 * time.Minute
+
+// httpStatus returns the source's HTTP status carried by err, or 0.
+func httpStatus(err error) int {
+	if e, ok := errors.AsType[*ephemeris.HTTPStatusError](err); ok {
+		return e.StatusCode
+	}
+	return 0
+}
+
+// requestRejected reports a status that calls for waiting a whole interval, such as a 404.
+// A 408 or 401 can pass sooner.
+func requestRejected(err error) bool {
+	status := httpStatus(err)
+	return status >= 300 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusUnauthorized
+}
+
 // fetchRetryDelay is how long to suppress the next UPSTREAM fetch after a failure. It is the
 // FETCH cadence only — the reconcile keeps running on the propagation heartbeat regardless,
 // so this can be long without starving SIB19.
@@ -763,11 +809,18 @@ func fetchRetryDelay(fetchErr error, effectiveInterval time.Duration, failures i
 		// nowhere near Space-Track's ~30/min budget, and it bounds recovery to minutes. A
 		// credential-REFERENCE edit still clears the backoff immediately via retryKey.
 		return min(effectiveInterval, maxAuthRetryBackoff)
+	case requestRejected(fetchErr):
+		// The usage policy has machine clients stop on these.
+		return effectiveInterval
 	default:
 		// Transient (network/5xx): ramp 1m, 2m, 4m … capped at the refresh interval. Bounded
 		// exponent so the shift cannot overflow.
 		shift := min(max(failures-1, 0), 10)
-		return min(time.Minute<<shift, effectiveInterval)
+		delay := min(time.Minute<<shift, effectiveInterval)
+		if httpStatus(fetchErr) >= http.StatusInternalServerError {
+			return max(delay, serverErrorBackoff)
+		}
+		return delay
 	}
 }
 
@@ -783,6 +836,7 @@ const (
 	fetchErrAuth                             // bad credentials: bounded re-probe (maxAuthRetryBackoff)
 	fetchErrNotAllowed                       // redirect off the source-host allow-list: once per interval
 	fetchErrInvalidURL                       // source URL the fetcher rejects: once per interval
+	fetchErrRejected                         // other 3xx/4xx from the source: once per interval
 )
 
 // classifyFetchErrClass buckets err; a nil err classifies as transient (the zero value), which is
@@ -797,6 +851,8 @@ func classifyFetchErrClass(err error) fetchErrClass {
 		return fetchErrNotAllowed
 	case errors.Is(err, ephemeris.ErrInvalidSourceURL):
 		return fetchErrInvalidURL
+	case requestRejected(err):
+		return fetchErrRejected
 	default:
 		return fetchErrTransient
 	}
@@ -850,7 +906,11 @@ func (r *SatelliteEphemerisReconciler) cacheServe(
 	if !ok {
 		return cachedFetch{}, cacheServeNone
 	}
-	if now.Sub(c.result.FetchedAt) < effectiveInterval {
+	window := effectiveInterval
+	if !c.covers(eph) {
+		window = minRefreshInterval // the soonest the source may be asked again
+	}
+	if now.Sub(c.result.FetchedAt) < window {
 		return c, cacheServeWindow
 	}
 	// Honor an armed fetch backoff — but ONLY while the retry inputs are unchanged. The
@@ -1010,6 +1070,11 @@ func (r *SatelliteEphemerisReconciler) handleSourceHostNotAllowed(
 			reasonSourceHostNotAllowed, reasonSourceHostNotAllowed, "%s", refusal.Error())
 	}
 	return ctrl.Result{RequeueAfter: effectiveInterval}, nil
+}
+
+// covers reports whether the entry is whole, or was cut for eph's selection.
+func (c cachedFetch) covers(eph *ntnv1alpha1.SatelliteEphemeris) bool {
+	return c.subsetOf == "" || c.subsetOf == selectionKey(eph.Spec)
 }
 
 // matchingCache returns the cache entry whose raw upstream payload belongs to THIS object and
@@ -1645,6 +1710,10 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	// effectiveInterval (2–24h) in the past, which would start the window stale (#200-C3).
 	selected := ephemeris.FilterOMMs(fetchResult.OMMs, noradFilter)
 	usable := predictable(now, selected)
+	if c, ok := r.matchingCache(client.ObjectKeyFromObject(eph), eph); ok && !c.covers(eph) && len(selected) == 0 {
+		return "", newPredictionError(reasonPredictionComputationFailed,
+			errors.New("the restored cache does not hold the selected satellites yet"))
+	}
 	// Zero windows from nothing usable would read as "no contact" to NTNSlice, not "unknown".
 	if len(usable) == 0 && len(selected) > 0 {
 		return "", newPredictionError(reasonPredictionComputationFailed, errors.New("no element set has a usable epoch"))
@@ -1679,10 +1748,16 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 		// extra churn.
 		msg += fmt.Sprintf("; passPrediction.horizon clamped to %s", maxPassHorizon)
 	}
+	reason := "PredictionSucceeded"
+	if len(selected) == 0 {
+		// Still True: NTNSlice must go on reading no contact and leave a satellite path.
+		reason = "NoTrackedSatellites"
+		msg += "; no near-Earth element set is selected, check spec.satellites.noradIDs and the source"
+	}
 	changed := meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
 		Type:               ntnv1alpha1.ConditionPassesPredicted,
 		Status:             metav1.ConditionTrue,
-		Reason:             "PredictionSucceeded",
+		Reason:             reason,
 		Message:            msg,
 		ObservedGeneration: eph.Generation,
 	})
@@ -1882,7 +1957,13 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	}
 
 	fetchStart := time.Now()
-	result, fetchErr := fetcher.Fetch(ctx, eph.Spec.Source.URL)
+	fetch := fetcher.Fetch
+	if full, ok := fetcher.(fullFetcher); ok {
+		if c, cached := r.matchingCache(req.NamespacedName, eph); cached && !c.covers(eph) {
+			fetch = full.FetchFull // a 304 could not complete the subset
+		}
+	}
+	result, fetchErr := fetch(ctx, eph.Spec.Source.URL)
 	// Validators restored for another object answer 304 with nothing this one can use.
 	if full, ok := fetcher.(fullFetcher); ok && fetchErr == nil && result.NotModified && len(result.OMMs) == 0 {
 		if _, cached := r.matchingCache(req.NamespacedName, eph); !cached {
@@ -1893,7 +1974,9 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	if fetchErr != nil {
 		fetchStatus = "error"
 	}
-	ntnmetrics.GPFetchDuration.With(prometheus.Labels{"source_type": eph.Spec.Source.Type, "status": fetchStatus}).Observe(time.Since(fetchStart).Seconds())
+	if !result.Reused {
+		ntnmetrics.GPFetchDuration.With(prometheus.Labels{"source_type": eph.Spec.Source.Type, "status": fetchStatus}).Observe(time.Since(fetchStart).Seconds())
+	}
 
 	if fetchErr != nil {
 		// Fall back to the last-good OMMs for THIS source (fetchKey), not this spec
@@ -1923,12 +2006,13 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 		// No cache to serve: nothing to keep fresh, so the fetch backoff IS the reconcile
 		// cadence here (the wipe path) — unchanged.
 		res, err := r.handleFetchError(ctx, eph, fetchErr, effectiveInterval, clamp)
-		// Station health checks reconcile this object again well before RequeueAfter.
-		if err == nil && classifyFetchErrClass(fetchErr) != fetchErrTransient {
-			r.fetchHold.Store(req.NamespacedName, heldFetch{
-				uid: eph.UID, generation: eph.Generation,
-				until: r.now().Add(fetchRetryDelay(fetchErr, effectiveInterval, 1)),
-			})
+		// Station health checks reconcile this object again well before any requeue. After a
+		// failed status write the next reconcile fetches again, so the condition is not lost.
+		if err == nil || errors.Is(err, fetchErr) {
+			delay := r.holdFetch(req.NamespacedName, eph, fetchErr, effectiveInterval)
+			if err == nil {
+				res.RequeueAfter = delay
+			}
 		}
 		return ommFetchOutcome{}, &res, err
 	}
@@ -1960,19 +2044,18 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	// failover) can re-propagate through a sustained upstream outage. Best-effort; never fails
 	// the reconcile.
 	r.persistOMMCache(ctx, eph, result, fetchKey)
-	return ommFetchOutcome{result: result}, nil, nil
+	return ommFetchOutcome{result: result, reusedCache: result.Reused}, nil, nil
 }
 
 // classifyFetchError chooses the retry strategy for a failed GP fetch (findings.md
-// I-19b), shared by the cache-wipe and the serve-cache (I-18) paths so both back off
-// identically:
+// I-19b), shared by the cache-wipe and the serve-cache (I-18) paths:
 //   - rate-limited: an EXPECTED polite-backoff state (not a controller error).
 //     Requeue at the slow refresh cadence (honoring any Retry-After) — never hammer
 //     the source into a firewall block / account suspension.
 //   - auth failure: a persistent config error; slow requeue, surfaced by condition.
-//   - anything else (timeout, DNS, 5xx, parse): a genuine transient error — return it
-//     (returnAsError) so the controller-runtime workqueue applies exponential backoff
-//     (5ms→1000s) and a persistent failure surfaces on the reconcile-error alert.
+//   - a rejected request (404 and the like): slow requeue.
+//   - anything else (timeout, DNS, 5xx, parse): transient, returned as an error so it
+//     counts as a reconcile error. holdFetch or the cache backoff paces the fetch.
 func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason string, requeueAfter time.Duration, returnAsError bool) {
 	switch {
 	case errors.Is(fetchErr, ephemeris.ErrRateLimited):
@@ -1987,6 +2070,8 @@ func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason
 	case errors.Is(fetchErr, netutil.ErrEndpointNotAllowed):
 		// The GP client refused a redirect off --ephemeris-allowed-source-hosts; also config.
 		return reasonSourceHostNotAllowed, effectiveInterval, false
+	case requestRejected(fetchErr):
+		return "FetchFailed", effectiveInterval, false
 	default:
 		return "FetchFailed", 0, true
 	}

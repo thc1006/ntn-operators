@@ -71,7 +71,10 @@ kubectl describe satelliteephemeris <ephemeris> -n "$NS"
 # Which ephemerides are stale, and how many element sets each.
 ntn_operators_ephemeris_epoch_stale_count > 0
 # Are fetches erroring (the usual upstream cause)?
-rate(ntn_operators_gp_fetch_duration_seconds_count{status="error"}[15m])
+increase(ntn_operators_gp_fetch_duration_seconds_count{status="error"}[24h]) > 0
+  # or the first failure since a restart
+  or (ntn_operators_gp_fetch_duration_seconds_count{status="error"}
+      unless ntn_operators_gp_fetch_duration_seconds_count{status="error"} offset 24h)
 ```
 
 **Mitigate.**

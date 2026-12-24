@@ -53,6 +53,20 @@ var (
 	ErrAuthFailed = errors.New("authentication failed")
 )
 
+// HTTPStatusError is a source response with a status that no other error type covers.
+// It satisfies errors.Is(err, ErrBadResponse).
+type HTTPStatusError struct {
+	StatusCode int
+	URL        string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("%v: HTTP %d from %s", ErrBadResponse, e.StatusCode, e.URL)
+}
+
+// Unwrap lets errors.Is(err, ErrBadResponse) match.
+func (e *HTTPStatusError) Unwrap() error { return ErrBadResponse }
+
 // userAgent is a descriptive User-Agent as required by CelesTrak's usage policy
 // (machine-to-machine clients must identify themselves). findings.md I-19b/N-7.
 const userAgent = "ntn-operators/0.6 (+https://github.com/thc1006/ntn-operators)"
@@ -191,6 +205,7 @@ type GPFetchResult struct {
 	SatelliteCount int
 	FetchedAt      time.Time
 	NotModified    bool // true when server returned 304 (ETag matched)
+	Reused         bool // answered from memory; the source was not asked
 	// ETag / LastModified are the origin's cache validators for this body, surfaced so a
 	// caller can persist them and re-seed a cold fetcher (SeedConditionalCache) after a
 	// restart — making the first post-restart fetch a conditional GET, not a full download.
@@ -210,9 +225,16 @@ type GPFetcher interface {
 // re-derive time-dependent data (e.g., pass predictions) even when
 // upstream data has not changed.
 type CelesTrakFetcher struct {
+	// MinDownloadInterval is how long a body is reused; zero disables it.
+	MinDownloadInterval time.Duration
+
 	httpClient *http.Client
 	cache      gpCache
+	now        func() time.Time // test clock; nil means time.Now
 }
+
+// CelesTrakUpdateInterval is how often CelesTrak updates GP data.
+const CelesTrakUpdateInterval = 2 * time.Hour
 
 // NewCelesTrakFetcher creates a new fetcher with the given HTTP client.
 func NewCelesTrakFetcher(httpClient *http.Client) *CelesTrakFetcher {
@@ -247,12 +269,41 @@ func (f *CelesTrakFetcher) SeedConditionalCache(url, etag, lastModified string) 
 // Returns ErrRateLimited on HTTP 403 (CelesTrak bandwidth policy).
 func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult, error) {
 	// The entry is read once, so a 304 is answered with the body these validators came with.
-	return f.fetch(ctx, url, f.cache.get(url))
+	cached := f.cache.get(url)
+	if result, ok := f.recent(cached); ok {
+		return result, nil
+	}
+	return f.fetch(ctx, url, cached)
 }
 
 // FetchFull is Fetch without validators, for a caller with no data to pair with a 304.
 func (f *CelesTrakFetcher) FetchFull(ctx context.Context, url string) (GPFetchResult, error) {
+	if result, ok := f.recent(f.cache.get(url)); ok {
+		return result, nil
+	}
 	return f.fetch(ctx, url, gpCacheEntry{})
+}
+
+// recent returns the cached body of a URL confirmed within MinDownloadInterval.
+func (f *CelesTrakFetcher) recent(e gpCacheEntry) (GPFetchResult, bool) {
+	if len(e.omms) == 0 || f.time().Sub(e.confirmed) >= f.MinDownloadInterval {
+		return GPFetchResult{}, false
+	}
+	return GPFetchResult{
+		OMMs:           e.omms,
+		SatelliteCount: len(e.omms),
+		FetchedAt:      e.confirmed,
+		ETag:           e.etag,
+		LastModified:   e.lastModified,
+		Reused:         true,
+	}, true
+}
+
+func (f *CelesTrakFetcher) time() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now()
 }
 
 func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCacheEntry) (GPFetchResult, error) {
@@ -283,7 +334,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	now := time.Now()
+	now := f.time()
 
 	switch resp.StatusCode {
 	case http.StatusNotModified:
@@ -291,6 +342,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 		// cached.omms is empty when only the validators were restored into a cold fetcher
 		// (SeedConditionalCache seeds no body); the reconciler then re-serves its own
 		// per-CR cache for THIS object, which is why the body is not seeded here.
+		f.cache.confirm(url, cached, now)
 		return GPFetchResult{
 			OMMs:           cached.omms,
 			SatelliteCount: len(cached.omms),
@@ -312,7 +364,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 		if len(newETag)+len(newLastMod) > 1024 {
 			newETag, newLastMod = "", ""
 		}
-		f.cache.put(url, gpCacheEntry{etag: newETag, lastModified: newLastMod, omms: omms})
+		f.cache.put(url, gpCacheEntry{etag: newETag, lastModified: newLastMod, omms: omms, confirmed: now})
 
 		log.V(1).Info("fetch complete", "satellites", len(omms), "duration", time.Since(fetchStart))
 		return GPFetchResult{
@@ -335,7 +387,7 @@ func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCache
 		}
 
 	default:
-		return GPFetchResult{}, fmt.Errorf("%w: HTTP %d from %s", ErrBadResponse, resp.StatusCode, url)
+		return GPFetchResult{}, &HTTPStatusError{StatusCode: resp.StatusCode, URL: url}
 	}
 }
 

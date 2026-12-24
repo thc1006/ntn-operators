@@ -18,6 +18,7 @@ package ephemeris
 
 import (
 	"sync"
+	"time"
 
 	"github.com/akhenakh/sgp4"
 )
@@ -34,6 +35,7 @@ const (
 type gpCacheEntry struct {
 	etag, lastModified string
 	omms               []sgp4.OMM
+	confirmed          time.Time // when the source last sent this body or a 304 for it
 	used               uint64
 }
 
@@ -59,6 +61,16 @@ func (c *gpCache) put(url string, e gpCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.store(url, e)
+}
+
+// confirm dates a 304, unless a newer body replaced the one whose validators were sent.
+func (c *gpCache) confirm(url string, sent gpCacheEntry, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[url]; ok && e.etag == sent.etag && e.lastModified == sent.lastModified {
+		e.confirmed = at
+		c.store(url, e)
+	}
 }
 
 // seed adds restored validators without replacing ones learned from a live response.
