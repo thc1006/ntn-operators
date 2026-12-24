@@ -9,6 +9,7 @@ supersedes: []
 superseded_by: []
 implementation:
   - "https://github.com/thc1006/ntn-operators/pull/346"
+  - "https://github.com/thc1006/ntn-operators/pull/350"
 tracking:
   - "https://github.com/thc1006/ntn-operators/issues/348"
 ---

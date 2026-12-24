@@ -9,6 +9,7 @@ supersedes: ["ADR 0007 restore rule that trusts digest, fetch key and owner UID 
 superseded_by: []
 implementation:
   - "https://github.com/thc1006/ntn-operators/pull/418"
+  - "https://github.com/thc1006/ntn-operators/pull/468"
 tracking:
   - "https://github.com/thc1006/ntn-operators/issues/410"
 ---
