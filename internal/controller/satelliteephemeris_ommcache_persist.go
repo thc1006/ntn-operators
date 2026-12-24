@@ -126,11 +126,11 @@ func selectionKey(spec ntnv1alpha1.SatelliteEphemerisSpec) string {
 	return fmt.Sprint(slices.Compact(ids))
 }
 
-// redateCapped reports whether a capped payload's fetched-at is too old to stand for the last
-// download, which paces the full download after a restart.
+// redateCapped reports whether a capped payload was downloaded after its fetched-at, which paces
+// the full download after a restart.
 func redateCapped(selection string, cm *corev1.ConfigMap, fetchedAt time.Time) bool {
 	stored, _ := time.Parse(time.RFC3339Nano, cm.Annotations[ommCacheAnnFetchedAt])
-	return selection == cappedSelection && fetchedAt.Sub(stored) >= minRefreshInterval
+	return selection == cappedSelection && fetchedAt.After(stored)
 }
 
 // ommCachePayload is the tracked, capped set propagateStates would use (never the full GP

@@ -248,6 +248,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`status.propagatedStates` keeps advancing) is preserved with the `NotModified` status semantics
   intact. `If-Modified-Since` is also sent when only a `Last-Modified` validator is available, so an
   origin that emits no `ETag` can still answer `304`. CelesTrak-only; Space-Track is unaffected.
+  A restored copy that is missing satellites is later downloaded in full (see Fixed).
 
 ### Security
 
@@ -541,7 +542,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Zero passes with no satellite to predict now says why.** When the source had no near-Earth
   element set, or `spec.satellites.noradIDs` selected none, `PassesPredicted` read like a normal
   result. Its reason is now `NoTrackedSatellites`. It stays True, so NTNSlice behaves as before.
-- **Objects that share a CelesTrak URL now share one download.** CelesTrak updates GP data every
+- **Objects that share a CelesTrak URL now reuse each other's download.** CelesTrak updates GP data every
   2 hours and asks for one download per update, but each SatelliteEphemeris fetched its URL for
   itself. A body downloaded, or confirmed by a 304, in the last 2 hours is now reused, so a new or
   recreated object on that URL does not download it again. That includes private mirrors.
@@ -549,14 +550,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on an error response and firewalls those that keep going. A 404 or another 4xx from a data query
   (not 401, 408 or 429) now waits one `refreshInterval`, and a 5xx at least 15 minutes. Without
   cached data, DNS and network errors back off from 1 to 15 minutes; before, they were retried
-  after milliseconds at first and again on every station health check. A restart drops the delay,
-  and a 404 no longer counts as a reconcile error. A rate limit at Space-Track login now waits one
-  `refreshInterval`, and a failed login is requeued after 15 minutes instead of a whole interval.
+  after milliseconds at first and again on every station health check. Delays are per object, and a
+  restart drops them. A 404 no longer counts as a reconcile error. A rate limit at Space-Track
+  login now waits one `refreshInterval`, and a failed login is requeued after 15 minutes instead of
+  a whole interval.
 - **A restart no longer leaves satellites missing until the source sends new data.** The durable
   cache stores at most 128 of the selected satellites, and after a restart it was served as
   complete, leaving out the others or a satellite newly added to `noradIDs`. The cache now records
   what it holds, and the feed is downloaded in full once a copy missing satellites is 2 hours old.
-  It is still served if that download fails.
+  It is still served if that download fails, and `PassesPredicted` is False while it holds none of
+  the selected satellites.
 - **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
   or a failed login was sent again each time a station's health check woke the object. It is now
   held for the refresh interval, or 15 minutes after a failed login.

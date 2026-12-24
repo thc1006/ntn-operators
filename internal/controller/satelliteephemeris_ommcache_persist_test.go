@@ -579,34 +579,36 @@ func TestOMMCache_PersistRecordsANewSelection(t *testing.T) {
 	}
 }
 
-// An unchanged capped payload is rewritten only to date a download 2 hours or more later.
+// An unchanged payload is rewritten only to date a later download of a capped one.
 func TestOMMCache_CappedPayloadDatesTheLastDownload(t *testing.T) {
 	sch := ommCacheScheme(t)
 	ctx := context.Background()
-	eph := newOMMCacheEph("eph-date", "uid-date")
-	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
-	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
 	t0 := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
-	result := ommResultAt(t0)
-	for i := 1; i <= maxPropagatedStates; i++ {
-		o := result.OMMs[0]
-		o.NoradCatID = 40000 + i
-		result.OMMs = append(result.OMMs, o)
-	}
-	cm := &corev1.ConfigMap{}
-	writes, version := 0, ""
-	for _, after := range []time.Duration{0, time.Hour, 3 * time.Hour, 4 * time.Hour} {
-		result.FetchedAt = t0.Add(after)
-		r.persistOMMCache(ctx, eph, result, fetchInputKey(eph.Spec))
-		if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
-			t.Fatal(err)
+	for size, want := range map[int]int{1: 1, maxPropagatedStates + 1: 2} {
+		eph := newOMMCacheEph("eph-date", "uid-date")
+		cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
+		r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
+		result := ommResultAt(t0)
+		for i := 1; i < size; i++ {
+			o := result.OMMs[0]
+			o.NoradCatID = 40000 + i
+			result.OMMs = append(result.OMMs, o)
 		}
-		if cm.ResourceVersion != version {
-			writes, version = writes+1, cm.ResourceVersion
+		cm := &corev1.ConfigMap{}
+		writes, version := 0, ""
+		for _, after := range []time.Duration{0, 0, time.Minute} {
+			result.FetchedAt = t0.Add(after)
+			r.persistOMMCache(ctx, eph, result, fetchInputKey(eph.Spec))
+			if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
+				t.Fatal(err)
+			}
+			if cm.ResourceVersion != version {
+				writes, version = writes+1, cm.ResourceVersion
+			}
 		}
-	}
-	got, want := cm.Annotations[ommCacheAnnFetchedAt], t0.Add(3*time.Hour).Format(time.RFC3339Nano)
-	if writes != 2 || got != want {
-		t.Errorf("%d writes, fetched-at %s; want 2 and %s", writes, got, want)
+		if writes != want {
+			t.Errorf("%d satellites: %d writes, fetched-at %s; want %d writes",
+				size, writes, cm.Annotations[ommCacheAnnFetchedAt], want)
+		}
 	}
 }

@@ -83,8 +83,8 @@ data or bypass the source host allow-list.
   current key and has the cache label and the same payload digest, owner UID,
   fetch key and selection, so an unchanged payload does not rewrite the object on every
   fetch, and an object with a changed signed field or a removed label is
-  rewritten. A payload the 128 cap cut is also rewritten when its fetched-at is
-  2 hours or more behind the download.
+  rewritten. A payload the 128 cap cut is also rewritten after a later
+  download.
 - Caches written before this decision carry no MAC and MUST NOT be restored.
   The pre-ADR-0007 legacy name is no longer read, since nothing there is
   signed. The first successful fetch rewrites the cache signed.

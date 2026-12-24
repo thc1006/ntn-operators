@@ -1710,6 +1710,10 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	// effectiveInterval (2–24h) in the past, which would start the window stale (#200-C3).
 	selected := ephemeris.FilterOMMs(fetchResult.OMMs, noradFilter)
 	usable := predictable(now, selected)
+	if c, ok := r.matchingCache(client.ObjectKeyFromObject(eph), eph); ok && !c.covers(eph) && len(selected) == 0 {
+		return "", newPredictionError(reasonPredictionComputationFailed,
+			errors.New("the restored cache does not hold the selected satellites yet"))
+	}
 	// Zero windows from nothing usable would read as "no contact" to NTNSlice, not "unknown".
 	if len(usable) == 0 && len(selected) > 0 {
 		return "", newPredictionError(reasonPredictionComputationFailed, errors.New("no element set has a usable epoch"))
