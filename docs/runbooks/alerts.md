@@ -5,6 +5,22 @@ Operational response for the alerts shipped in the chart's `PrometheusRule`
 `--set prometheus.enable=true`). One section per alert:
 **Fires when → Impact → Diagnose → Mitigate → Escalate**.
 
+An OLM install has neither the rules nor a ServiceMonitor. To add them you need the Prometheus
+Operator and a release after v0.7.0, whose bundle has the metrics Service and reader ClusterRole.
+Render the rules and ServiceMonitor from a checkout of that release's tag:
+
+```bash
+helm template ntn-operators dist/chart --set prometheus.enable=true -n <operator-namespace> \
+  --show-only templates/monitoring/servicemonitor.yaml \
+  --show-only templates/monitoring/prometheusrule.yaml | kubectl apply -f -
+kubectl create clusterrolebinding ntn-operators-metrics-reader \
+  --clusterrole=ntn-operators-olm-metrics-reader \
+  --serviceaccount=<prometheus-namespace>:<prometheus-serviceaccount>
+```
+
+Your Prometheus must also select the operator's namespace and be allowed to list its Services,
+Endpoints and Pods. If it selects ServiceMonitors and rules by label, add that label to both.
+
 All alerts are `severity: warning`. Most are namespaced — the labels
 (`namespace`, and one of `ephemeris` / `config` / `slice`) point at the exact CR.
 Two are not: `NTNControllerReconcileErrors` aggregates `sum by (controller)` over
