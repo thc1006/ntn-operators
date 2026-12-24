@@ -94,6 +94,14 @@ type SatelliteEphemerisReconciler struct {
 	// CR deletion. In-memory only — a cold cache (e.g. after a restart) just forces
 	// one fetch on the next reconcile.
 	ommCache sync.Map
+	// fetchHold remembers, per object with no cache, a failed fetch that must not be retried yet.
+	fetchHold sync.Map
+}
+
+type heldFetch struct {
+	uid        types.UID
+	generation int64
+	until      time.Time
 }
 
 // now returns the injectable clock (r.Now) or time.Now() when unset.
@@ -224,6 +232,7 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 			ntnmetrics.OMMCacheRestoreTotal.DeletePartialMatch(prometheus.Labels{"namespace": req.Namespace, "ephemeris": req.Name})
 			ntnmetrics.OMMCacheRestoredAgeSeconds.DeletePartialMatch(prometheus.Labels{"namespace": req.Namespace, "ephemeris": req.Name})
 			r.ommCache.Delete(req.NamespacedName)
+			r.fetchHold.Delete(req.NamespacedName)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -269,7 +278,7 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// edge case where a second CR reuses an already-cached URL
 	// while the first CR's status populated the fetcher's in-memory
 	// OMM cache (the GPFetchResult on 304 carries the cached OMMs
-	// via fetcher.ommCache, so len(result.OMMs) == count is correct).
+	// from the fetcher's cache, so len(result.OMMs) == count is correct).
 	// Fixed along with #105's E2E mock which reliably reproduces the
 	// case: two sequential CRs with the same URL hit 304 on the
 	// second reconcile.
@@ -909,6 +918,14 @@ func (r *SatelliteEphemerisReconciler) acquireOMMs(
 	case cacheServeNone:
 	}
 
+	// A cache restored since the failure has its own backoff, and must keep being propagated.
+	_, cached := r.matchingCache(req.NamespacedName, eph)
+	if v, ok := r.fetchHold.Load(req.NamespacedName); ok && !cached {
+		if h := v.(heldFetch); h.uid == eph.UID && h.generation == eph.Generation && now.Before(h.until) {
+			return ommFetchOutcome{}, &ctrl.Result{RequeueAfter: h.until.Sub(now)}, nil
+		}
+	}
+
 	fetcher, fetcherErr := r.fetcherForSource(ctx, eph)
 	if fetcherErr == nil {
 		return r.obtainOMMs(ctx, req, eph, fetcher, effectiveInterval, now, clamp)
@@ -1054,6 +1071,19 @@ func parseOMMEpoch(s string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// predictable drops element sets whose epoch is unreadable, in the future, or older than the
+// first satellite. SGP4 returns nonsense for them. Merely stale sets stay.
+func predictable(now time.Time, omms []sgp4.OMM) []sgp4.OMM {
+	bad := func(o sgp4.OMM) bool {
+		t, ok := parseOMMEpoch(o.EpochStr)
+		return !ok || t.Year() < 1957 || sourceEpochPlausible(now, t) != nil
+	}
+	if !slices.ContainsFunc(omms, bad) {
+		return omms // the usual case: no copy of a large set
+	}
+	return slices.DeleteFunc(slices.Clone(omms), bad)
 }
 
 // reportEphemerisEpochStale sets the EphemerisEpochStale condition: True when one
@@ -1613,7 +1643,13 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	// Run pass prediction from the CURRENT time, not fetchResult.FetchedAt: pass windows
 	// are "upcoming contact opportunities", and on a cached serve FetchedAt can be up to
 	// effectiveInterval (2–24h) in the past, which would start the window stale (#200-C3).
-	passes, err := ephemeris.PredictPasses(ctx, fetchResult.OMMs, stations, minEl, horizon, noradFilter, now)
+	selected := ephemeris.FilterOMMs(fetchResult.OMMs, noradFilter)
+	usable := predictable(now, selected)
+	// Zero windows from nothing usable would read as "no contact" to NTNSlice, not "unknown".
+	if len(usable) == 0 && len(selected) > 0 {
+		return "", newPredictionError(reasonPredictionComputationFailed, errors.New("no element set has a usable epoch"))
+	}
+	passes, err := ephemeris.PredictPasses(ctx, usable, stations, minEl, horizon, noradFilter, now)
 	if err != nil {
 		return "", newPredictionError(reasonPredictionComputationFailed, fmt.Errorf("computing passes: %w", err))
 	}
@@ -1815,6 +1851,11 @@ func fetchFailServeReason(fetchErr error) string {
 	return reasonFetchFailedServingCache
 }
 
+// fullFetcher is implemented by a GPFetcher that can skip its cache validators.
+type fullFetcher interface {
+	FetchFull(ctx context.Context, url string) (ephemeris.GPFetchResult, error)
+}
+
 // obtainOMMs resolves the OMM data for this reconcile (Step 4b/5). It returns the
 // outcome plus an optional early Reconcile result: non-nil when the caller must
 // return immediately — an insecure-URL rejection (I-21) or a cold-cache fetch
@@ -1842,6 +1883,12 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 
 	fetchStart := time.Now()
 	result, fetchErr := fetcher.Fetch(ctx, eph.Spec.Source.URL)
+	// Validators restored for another object answer 304 with nothing this one can use.
+	if full, ok := fetcher.(fullFetcher); ok && fetchErr == nil && result.NotModified && len(result.OMMs) == 0 {
+		if _, cached := r.matchingCache(req.NamespacedName, eph); !cached {
+			result, fetchErr = full.FetchFull(ctx, eph.Spec.Source.URL)
+		}
+	}
 	fetchStatus := "success"
 	if fetchErr != nil {
 		fetchStatus = "error"
@@ -1876,6 +1923,13 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 		// No cache to serve: nothing to keep fresh, so the fetch backoff IS the reconcile
 		// cadence here (the wipe path) — unchanged.
 		res, err := r.handleFetchError(ctx, eph, fetchErr, effectiveInterval, clamp)
+		// Station health checks reconcile this object again well before RequeueAfter.
+		if err == nil && classifyFetchErrClass(fetchErr) != fetchErrTransient {
+			r.fetchHold.Store(req.NamespacedName, heldFetch{
+				uid: eph.UID, generation: eph.Generation,
+				until: r.now().Add(fetchRetryDelay(fetchErr, effectiveInterval, 1)),
+			})
+		}
 		return ommFetchOutcome{}, &res, err
 	}
 
@@ -1900,6 +1954,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	}
 
 	// A successful fetch clears the backoff.
+	r.fetchHold.Delete(req.NamespacedName)
 	r.ommCache.Store(req.NamespacedName, cachedFetch{result: result, fetchKey: fetchKey, uid: eph.UID})
 	// Persist the tracked last-good OMMs durably so a later cold process (restart / leader
 	// failover) can re-propagate through a sustained upstream outage. Best-effort; never fails

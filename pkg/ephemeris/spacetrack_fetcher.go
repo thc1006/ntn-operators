@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akhenakh/sgp4"
 	"github.com/go-logr/logr"
 	"golang.org/x/net/publicsuffix"
 
@@ -163,7 +164,7 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 
 	// Serialize login + HTTP request to keep session/cookie state consistent
 	// across the login+fetch sequence when sharing a single authenticated
-	// session. JSON parsing is done outside the lock to reduce contention.
+	// session. The response is decoded as it arrives, so that happens under the lock too.
 	f.mu.Lock()
 	now := time.Now()
 
@@ -179,7 +180,7 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 		f.loggedIn = true
 	}
 
-	body, err := f.doFetchGPRaw(ctx, gpURL)
+	omms, err := f.doFetchGP(ctx, gpURL)
 	if err != nil && isSessionExpired(err) {
 		// On 401, retry login once and re-fetch.
 		log.V(1).Info("session expired, re-authenticating")
@@ -190,7 +191,7 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 		f.activeUsername = username
 		f.activePassword = password
 		f.loggedIn = true
-		body, err = f.doFetchGPRaw(ctx, gpURL)
+		omms, err = f.doFetchGP(ctx, gpURL)
 	}
 
 	f.mu.Unlock()
@@ -199,8 +200,7 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 		return GPFetchResult{}, err
 	}
 
-	// Parse OMM JSON outside the lock — no shared state needed.
-	return parseGPResult(logr.FromContextOrDiscard(ctx), body, now)
+	return GPFetchResult{OMMs: omms, SatelliteCount: len(omms), FetchedAt: now}, nil
 }
 
 // doLogin authenticates with SpaceTrack via POST to /ajaxauth/login.
@@ -276,10 +276,10 @@ func isSessionExpired(err error) bool {
 	return errors.Is(err, errSessionExpired)
 }
 
-// doFetchGPRaw performs the authenticated HTTP request and returns the raw
-// response body. Caller must hold f.mu to keep session state consistent.
+// doFetchGP performs the authenticated HTTP request and decodes the element
+// sets. Caller must hold f.mu to keep session state consistent.
 // On non-OK status, returns an appropriate error (draining the body first).
-func (f *SpaceTrackFetcher) doFetchGPRaw(ctx context.Context, gpURL string) ([]byte, error) {
+func (f *SpaceTrackFetcher) doFetchGP(ctx context.Context, gpURL string) ([]sgp4.OMM, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gpURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating GP request: %w", err)
@@ -294,16 +294,11 @@ func (f *SpaceTrackFetcher) doFetchGPRaw(ctx context.Context, gpURL string) ([]b
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		omms, err := ParseValidOMMs(logr.FromContextOrDiscard(ctx), resp.Body)
 		if err != nil {
-			return nil, fmt.Errorf("reading GP response: %w", err)
+			return nil, fmt.Errorf("reading OMM JSON: %w", err)
 		}
-		if len(body) > maxResponseBody {
-			// Drain remaining body for connection reuse.
-			_, _ = io.Copy(io.Discard, resp.Body)
-			return nil, fmt.Errorf("GP response exceeds %d bytes", maxResponseBody)
-		}
-		return body, nil
+		return omms, nil
 
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		// Do NOT reflect the response body: the Space-Track fetch is AUTHENTICATED (a session
@@ -343,18 +338,4 @@ func (f *SpaceTrackFetcher) doFetchGPRaw(ctx context.Context, gpURL string) ([]b
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil, fmt.Errorf("%w: HTTP %d from %s", ErrBadResponse, resp.StatusCode, gpURL)
 	}
-}
-
-// parseGPResult parses raw OMM JSON into a GPFetchResult, dropping non-finite / out-of-range element
-// sets (ParseValidOMMs) so the Space-Track path validates the same as CelesTrak. Does not require the mutex.
-func parseGPResult(log logr.Logger, body []byte, now time.Time) (GPFetchResult, error) {
-	omms, err := ParseValidOMMs(log, body)
-	if err != nil {
-		return GPFetchResult{}, fmt.Errorf("parsing OMM JSON: %w", err)
-	}
-	return GPFetchResult{
-		OMMs:           omms,
-		SatelliteCount: len(omms),
-		FetchedAt:      now,
-	}, nil
 }

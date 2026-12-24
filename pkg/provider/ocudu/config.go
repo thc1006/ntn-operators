@@ -205,10 +205,12 @@ cell_cfg:
 {{- end }}
   sib:
     si_window_length: {{ .SIWindowLength }}
+    sib2: {}
     si_sched_info:
       # SIB2 (ID < 15) uses schedulingInfoList and must precede SIB19: OCUDU
       # rejects a SIB19-only schedule ("SIB19 requires at least one SIB with
-      # ID < 15"). SIB2 broadcasts with OCUDU defaults (no sib2 block needed).
+      # ID < 15"). OCUDU refuses to schedule SIB2 without the sib2 block above;
+      # an empty one gives its defaults.
       - si_period: {{ .SIPeriod }}
         sib_mapping: [2]
       # SIB19 (ID >= 15) uses schedulingInfoList2 and needs an si_window_position

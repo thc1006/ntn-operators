@@ -94,6 +94,10 @@ spec:
           requests:
             cpu: 10m
             memory: 64Mi
+        env:
+        # Leaves room under the 128Mi limit for the binary's own pages.
+        - name: GOMEMLIMIT
+          value: 80MiB
         volumeMounts: []
       volumes: []
       serviceAccountName: controller-manager

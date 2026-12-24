@@ -17,6 +17,7 @@ limitations under the License.
 package ephemeris
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -180,7 +180,7 @@ func clampRetryAfter(d time.Duration) time.Duration {
 	}
 }
 
-// maxResponseBody is the maximum size of a CelesTrak response we'll read (50 MB).
+// maxResponseBody is the maximum size of a GP response we'll read (50 MB).
 const maxResponseBody = 50 * 1024 * 1024
 
 // GPFetchResult holds the outcome of a GP data fetch.
@@ -205,15 +205,13 @@ type GPFetcher interface {
 }
 
 // CelesTrakFetcher implements GPFetcher for CelesTrak OMM JSON endpoints.
-// It caches ETags and OMM data per URL to avoid redundant downloads.
+// It caches validators and OMM data per URL to avoid redundant downloads.
 // On HTTP 304 Not Modified, cached OMMs are returned so callers can
 // re-derive time-dependent data (e.g., pass predictions) even when
 // upstream data has not changed.
 type CelesTrakFetcher struct {
-	httpClient   *http.Client
-	etagCache    sync.Map // url -> string (ETag)
-	lastModCache sync.Map // url -> string (Last-Modified)
-	ommCache     sync.Map // url -> []sgp4.OMM
+	httpClient *http.Client
+	cache      gpCache
 }
 
 // NewCelesTrakFetcher creates a new fetcher with the given HTTP client.
@@ -232,33 +230,32 @@ func NewCelesTrakFetcher(httpClient *http.Client) *CelesTrakFetcher {
 // SeedConditionalCache restores a prior fetch's cache validators (ETag / Last-Modified) for url
 // so the FIRST fetch after a process restart or leader failover issues a conditional GET
 // (304-capable) instead of re-downloading the full body. It deliberately seeds NO OMM body: the
-// url-keyed body cache is shared across every CR fetching that url, and a durable restore only
+// url-keyed cache is shared across every CR fetching that url, and a durable restore only
 // holds THIS CR's filtered/capped subset — seeding it would hand a co-url CR with a different
 // NORAD selector the wrong 304 body. On a post-restart 304 the fetcher therefore returns an empty
-// OMM set (NotModified=true) and the reconciler re-serves its own per-CR cache. LoadOrStore never
-// clobbers a live in-memory validator with older restored data.
+// OMM set (NotModified=true) and the reconciler re-serves its own per-CR cache. A live in-memory
+// validator is never replaced with older restored data.
 func (f *CelesTrakFetcher) SeedConditionalCache(url, etag, lastModified string) {
-	if url == "" {
+	if url == "" || (etag == "" && lastModified == "") {
 		return
 	}
-	if etag != "" {
-		f.etagCache.LoadOrStore(url, etag)
-	}
-	if lastModified != "" {
-		f.lastModCache.LoadOrStore(url, lastModified)
-	}
-}
-
-// stringOrEmpty unwraps a sync.Map value that is a string, or "" when absent/other-typed.
-func stringOrEmpty(v any) string {
-	s, _ := v.(string)
-	return s
+	f.cache.seed(url, etag, lastModified)
 }
 
 // Fetch retrieves OMM JSON from the given URL.
 // It uses conditional GET (If-None-Match) when a cached ETag exists.
 // Returns ErrRateLimited on HTTP 403 (CelesTrak bandwidth policy).
 func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult, error) {
+	// The entry is read once, so a 304 is answered with the body these validators came with.
+	return f.fetch(ctx, url, f.cache.get(url))
+}
+
+// FetchFull is Fetch without validators, for a caller with no data to pair with a 304.
+func (f *CelesTrakFetcher) FetchFull(ctx context.Context, url string) (GPFetchResult, error) {
+	return f.fetch(ctx, url, gpCacheEntry{})
+}
+
+func (f *CelesTrakFetcher) fetch(ctx context.Context, url string, cached gpCacheEntry) (GPFetchResult, error) {
 	log := logr.FromContextOrDiscard(ctx)
 	log.V(2).Info("fetching GP data", "url", url)
 	fetchStart := time.Now()
@@ -273,11 +270,11 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 	// still answers 304. Per RFC 9110 the origin evaluates If-None-Match first, so sending
 	// both is safe. Either header may come from a durable restore (SeedConditionalCache) so
 	// the FIRST fetch after a restart is conditional rather than a full re-download.
-	if etag, ok := f.etagCache.Load(url); ok {
-		req.Header.Set("If-None-Match", etag.(string))
+	if cached.etag != "" {
+		req.Header.Set("If-None-Match", cached.etag)
 	}
-	if lastMod, ok := f.lastModCache.Load(url); ok {
-		req.Header.Set("If-Modified-Since", lastMod.(string))
+	if cached.lastModified != "" {
+		req.Header.Set("If-Modified-Since", cached.lastModified)
 	}
 
 	resp, err := f.httpClient.Do(req)
@@ -291,51 +288,33 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 	switch resp.StatusCode {
 	case http.StatusNotModified:
 		log.V(2).Info("conditional GET hit (304)", "url", url, "duration", time.Since(fetchStart))
-		var cached []sgp4.OMM
-		if v, ok := f.ommCache.Load(url); ok {
-			cached = v.([]sgp4.OMM)
-		}
-		// cached is empty when only the validators were restored into a cold fetcher
+		// cached.omms is empty when only the validators were restored into a cold fetcher
 		// (SeedConditionalCache seeds no body); the reconciler then re-serves its own
 		// per-CR cache for THIS object, which is why the body is not seeded here.
-		etag, _ := f.etagCache.Load(url)
-		lastMod, _ := f.lastModCache.Load(url)
 		return GPFetchResult{
-			OMMs:           cached,
-			SatelliteCount: len(cached),
+			OMMs:           cached.omms,
+			SatelliteCount: len(cached.omms),
 			FetchedAt:      now,
 			NotModified:    true,
-			ETag:           stringOrEmpty(etag),
-			LastModified:   stringOrEmpty(lastMod),
+			ETag:           cached.etag,
+			LastModified:   cached.lastModified,
 		}, nil
 
 	case http.StatusOK:
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		omms, err := ParseValidOMMs(log, resp.Body)
 		if err != nil {
-			return GPFetchResult{}, fmt.Errorf("reading response body: %w", err)
-		}
-		if int64(len(body)) > maxResponseBody {
-			return GPFetchResult{}, fmt.Errorf("response body exceeds %d bytes limit", maxResponseBody)
+			return GPFetchResult{}, fmt.Errorf("reading OMM JSON: %w", err)
 		}
 
-		omms, err := ParseValidOMMs(log, body)
-		if err != nil {
-			return GPFetchResult{}, fmt.Errorf("parsing OMM JSON: %w", err)
-		}
-
-		// Cache OMMs before the validators so that a concurrent 304 path always
-		// finds the OMM data when it observes the new ETag / Last-Modified.
-		f.ommCache.Store(url, omms)
 		newETag := resp.Header.Get("ETag")
 		newLastMod := resp.Header.Get("Last-Modified")
-		if newETag != "" {
-			f.etagCache.Store(url, newETag)
+		// Real validators are short, and these stay cached.
+		if len(newETag)+len(newLastMod) > 1024 {
+			newETag, newLastMod = "", ""
 		}
-		if newLastMod != "" {
-			f.lastModCache.Store(url, newLastMod)
-		}
+		f.cache.put(url, gpCacheEntry{etag: newETag, lastModified: newLastMod, omms: omms})
 
-		log.V(1).Info("fetch complete", "satellites", len(omms), "bytes", len(body), "duration", time.Since(fetchStart))
+		log.V(1).Info("fetch complete", "satellites", len(omms), "duration", time.Since(fetchStart))
 		return GPFetchResult{
 			OMMs:           omms,
 			SatelliteCount: len(omms),
@@ -365,12 +344,72 @@ func (f *CelesTrakFetcher) Fetch(ctx context.Context, url string) (GPFetchResult
 // cache or SGP4 — where it would propagate to NaN/garbage positions that flow into SIB19. It is the
 // single validated entry point for turning OMM bytes into element sets, shared by the CelesTrak fetch,
 // the Space-Track fetch, and the durable-cache restore so none of them can bypass validation (#227).
-func ParseValidOMMs(log logr.Logger, body []byte) ([]sgp4.OMM, error) {
-	omms, err := sgp4.ParseOMMs(body)
+func ParseValidOMMs(log logr.Logger, r io.Reader) ([]sgp4.OMM, error) {
+	omms, err := decodeOMMs(r)
 	if err != nil {
 		return nil, err
 	}
 	return filterValidOMMs(log, omms), nil
+}
+
+// gpRecord is sgp4.OMM as sources send it. CelesTrak writes numbers bare and
+// Space-Track quotes them; the outer fields shadow the embedded ones.
+type gpRecord struct {
+	sgp4.OMM
+	MeanMotion      flexFloat `json:"MEAN_MOTION"`
+	Eccentricity    flexFloat `json:"ECCENTRICITY"`
+	Inclination     flexFloat `json:"INCLINATION"`
+	RAOfAscNode     flexFloat `json:"RA_OF_ASC_NODE"`
+	ArgOfPericenter flexFloat `json:"ARG_OF_PERICENTER"`
+	MeanAnomaly     flexFloat `json:"MEAN_ANOMALY"`
+	BStar           flexFloat `json:"BSTAR"`
+	MeanMotionDot   flexFloat `json:"MEAN_MOTION_DOT"`
+	MeanMotionDDot  flexFloat `json:"MEAN_MOTION_DDOT"`
+	EphemerisType   flexInt   `json:"EPHEMERIS_TYPE"`
+	NoradCatID      flexInt   `json:"NORAD_CAT_ID"`
+	ElementSetNo    flexInt   `json:"ELEMENT_SET_NO"`
+	RevAtEpoch      flexInt   `json:"REV_AT_EPOCH"`
+}
+
+func (r *gpRecord) omm() sgp4.OMM {
+	o := r.OMM
+	o.MeanMotion, o.Eccentricity, o.Inclination = float64(r.MeanMotion), float64(r.Eccentricity), float64(r.Inclination)
+	o.RAOfAscNode, o.ArgOfPericenter = float64(r.RAOfAscNode), float64(r.ArgOfPericenter)
+	o.MeanAnomaly, o.BStar = float64(r.MeanAnomaly), float64(r.BStar)
+	o.MeanMotionDot, o.MeanMotionDDot = float64(r.MeanMotionDot), float64(r.MeanMotionDDot)
+	o.EphemerisType, o.NoradCatID = int(r.EphemerisType), int(r.NoradCatID)
+	o.ElementSetNo, o.RevAtEpoch = int(r.ElementSetNo), int(r.RevAtEpoch)
+	return o
+}
+
+// The value is cut short: the error ends up in a size-limited condition message.
+func numberError(err error, b []byte) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("not a number: %.32q", b)
+}
+
+type flexFloat float64
+
+func (f *flexFloat) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	v, err := strconv.ParseFloat(string(bytes.Trim(b, `"`)), 64)
+	*f = flexFloat(v)
+	return numberError(err, b)
+}
+
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	v, err := strconv.Atoi(string(bytes.Trim(b, `"`)))
+	*n = flexInt(v)
+	return numberError(err, b)
 }
 
 // filterValidOMMs returns the element sets whose orbital elements are finite and physically in range,

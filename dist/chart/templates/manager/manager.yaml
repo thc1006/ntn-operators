@@ -69,8 +69,16 @@ spec:
         {{- end }}
         image: "{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag }}"
         imagePullPolicy: {{ .Values.manager.image.pullPolicy }}
-        {{- if or .Values.manager.env .Values.manager.envOverrides }}
+        {{- $setLimit := .Values.manager.goMemLimit }}
+        {{- if hasKey (.Values.manager.envOverrides | default dict) "GOMEMLIMIT" }}{{ $setLimit = "" }}{{ end }}
+        {{- range .Values.manager.env }}{{ if eq .name "GOMEMLIMIT" }}{{ $setLimit = "" }}{{ end }}{{ end }}
+        {{- if or $setLimit .Values.manager.env .Values.manager.envOverrides }}
         env:
+        {{- with $setLimit }}
+        {{- /* Helm reads a bare number as float64, which would render as 9.4e+07. */}}
+        - name: GOMEMLIMIT
+          value: {{ ternary (int64 .) . (kindIs "float64" .) | quote }}
+        {{- end }}
         {{- range .Values.manager.env }}
         {{- if not (hasKey ($.Values.manager.envOverrides | default dict) .name) }}
         - name: {{ .name }}

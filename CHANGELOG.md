@@ -9,11 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The manager runs with `GOMEMLIMIT=80MiB`.** Without it a GP response near the 60,000 element
+  set limit could get the 128Mi pod killed, or stall it. If you raised the memory limit, raise this
+  too: `manager.goMemLimit` in the chart, the `GOMEMLIMIT` variable elsewhere.
 - **The API server now rejects duration values the manager cannot read.** `healthCheckInterval`,
   `horizon`, `refreshInterval`, `queryTimeout`, `maxLatencyBudget`, `switchbackDelay` and
   `minTerrestrialDwell` accepted strings such as `1d`. One such object anywhere in the cluster
   stopped the manager from syncing its cache. Upgrading the CRDs does not clean stored objects: fix
   or delete any that hold such a value.
+- **The chart now installs the credential admission policy by default, with `[Warn, Audit]` (#251).**
+  Writing an NTNCellConfig with `remoteControl.tls.secretName` without `get` on that Secret still
+  succeeds, with a warning and an audit annotation. Set `credentialRefPolicy.validationActions` to
+  `[Deny]` to refuse it; set that explicitly if you relied on the default of an unreleased chart.
+  `helm upgrade --reuse-values` keeps the policy off; use `--reset-then-reuse-values`.
 - **A large Prometheus reply can no longer exhaust the manager's memory.** client_golang reads the
   whole response body, and the NTNSlice endpoint comes from the spec. A reply over 1 MiB, counted
   after decompression, is now an error. v0.4.0 to v0.7.0 are affected.
@@ -26,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   four custom resources and patch ConfigMaps. It now reads them, and updates NTNCellConfig and
   NTNSlice for their finalizers. The leader election Role no longer grants ConfigMaps, and grants
   get, create and update on Leases.
+- **Caches keyed by URLs from CRs are now capped.** The CelesTrak fetcher kept every URL it had
+  ever fetched, with its parsed data, and the Prometheus pool kept every endpoint. The fetcher now
+  drops the least recently used, and the pool an arbitrary one. ETag and Last-Modified values over
+  1 KiB together are not kept.
+- **A GP response takes far less memory to parse.** The body was read whole and parsed as one
+  array, and a parsed element set takes far more memory than a short JSON object, so a few megabytes
+  were enough to pass the 128Mi limit. Element sets are now decoded one at a time: at most 60,000,
+  64 KiB of JSON and 256 bytes of text each, within the same 50 MiB. v0.1.0 to v0.7.0 are affected.
 - **A refused redirect no longer puts the Location URL into conditions, events and logs (#409).**
   When the safe HTTP client refused a redirect, net/http reported the raw Location value, password and
   query included, and the SatelliteEphemeris and NTNSlice controllers copied that error into
@@ -203,7 +219,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`NTNConfigApplyNotReady`** (`== 0` for 15m) and a runbook section keyed by the `ConfigApplied`
   reason ship with it. Keyed `namespace`+`config` like `ephemeris_push_ready`, deliberately without
   the counter's `provider` label so a provider-type edit cannot strand a stale series at 0.
-- **Opt-in `ValidatingAdmissionPolicy` closing the `remoteControl.tls` confused deputy (#251).** The
+- **A `ValidatingAdmissionPolicy` for the `remoteControl.tls` confused deputy (#251).** The
   operator reads the Secret named by `spec.provider.remoteControl.tls.secretName` with its own
   cluster-wide `secrets get` and presents it to a CR-author-controlled endpoint, so a principal
   holding only `ntncellconfig-editor-role` — which grants NTNCellConfig write but **no** `secrets
@@ -216,9 +232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   authorizer library, so there is no webhook, no serving certificate, and **no new operator RBAC**
   (the API server performs the check). Verified end-to-end on a live 1.36.3 cluster with the shipped
   artifact: an unprivileged tenant is refused on CREATE and on UPDATE, is allowed once granted `get`,
-  and a plaintext push is never gated. **Off by default** (`credentialRefPolicy.enable=false`) —
-  enabling it is a real tightening, and stored objects are only re-checked on their next write, so
-  start with `validationActions: [Warn, Audit]`.
+  and a plaintext push is never gated. A write is refused only with `[Deny]`; the chart defaults to
+  `[Warn, Audit]`. Stored objects are only re-checked on their next write.
 
 - **Durable conditional-GET validators for the OMM cache (polite restart/failover refetch).** The
   CelesTrak fetcher already used an in-memory `If-None-Match` conditional GET, but the ETag was lost on
@@ -248,8 +263,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same uniform, non-oracle failure as the other credential gates). `mode: mtls` without `ca.crt` is
   still permitted: it **proves** a key rather than sending one, so a misdirected mTLS dial is
   identity misuse rather than credential theft — the line ADR-0009 already draws. This is
-  **default-on** and complements the two opt-in controls that also cover this path but ship off:
-  the endpoint allow-list (#300) and the credential-reference admission policy (#251). Upstream
+  **default-on** and complements two controls that do not block this path by default: the endpoint
+  allow-list (#300), which ships off, and the credential admission policy (#251), which warns. Upstream
   precedent: kubeadm pins a CA public key for token-based discovery rather than trusting the system
   store before sending its bootstrap token. No test previously covered token-without-`ca.crt`;
   the new invariant test asserts that **any** successful resolution returning a token has pinned
@@ -511,9 +526,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write. Messages are now cut to fit.
 - **Element sets with an orbit angle over 360 degrees are dropped.** The SGP4 library does not
   reduce angles, so an absurd value left the satellite standing still.
+- **The generated gNB config has the `sib2` block OCUDU needs.** It scheduled SIB2 without one, and
+  the gNB exits on that with `SIB-2 cannot be scheduled without SIB2 config`. OCUDU 26.10 and 26.12
+  still refuse the config, which lacks `epoch_timestamp`.
+- **No passes are predicted from an element set with an impossible epoch.** A date in the future
+  was refused for propagation and still used for pass windows, and one centuries away left the
+  satellite standing still. Epochs before 1957 are skipped for passes too. With nothing left, the
+  prediction reports failure instead of no contact.
+- **A long error no longer drops its event.** The API server refuses an event note over 1024
+  bytes, so a long gNB or source error left no Warning event at all. Notes are now cut to fit.
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
+- **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
+  or a failed login was sent again each time a station's health check woke the object. It is now
+  held for the refresh interval, or 15 minutes after a failed login.
+- **A new SatelliteEphemeris no longer reports zero satellites after a restart.** Restoring one
+  object's cache also restored the HTTP validators for its URL, so another object on that URL got a
+  304 and had no data to go with it. It now fetches the body.
+- **The `SpaceTrack` source can read Space-Track's responses.** Space-Track writes every number as a
+  string and the parser accepted only bare numbers, so no response from the service parsed. All
+  releases are affected.
 - **A `manager.envOverrides` entry now replaces the `manager.env` entry of the same name.** The chart
   rendered both, and Helm 4's server-side apply rejected a new install with `duplicate entries for key`.
 

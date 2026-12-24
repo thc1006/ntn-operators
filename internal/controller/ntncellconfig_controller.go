@@ -666,7 +666,7 @@ func (r *NTNCellConfigReconciler) pushEphemerisUpdateIfNeeded(
 	}
 
 	// ConfigMap bootstrap path (backward compatible): push the CR's static
-	// spec.ntn ephemeris by rewriting the ConfigMap; the gNB reloads it.
+	// spec.ntn ephemeris by rewriting the ConfigMap; the gNB reads it only at startup.
 	update := provider.EphemerisUpdate{}
 	switch {
 	case spec.NTN.EphemerisOrbital != nil:
@@ -971,11 +971,11 @@ func (r *NTNCellConfigReconciler) resolveRemoteControlTLS(
 	}
 	// SECURITY (confused deputy): the operator reads this Secret with its OWN cluster-wide
 	// secrets-get, on behalf of whoever authored the NTNCellConfig — who may not be able to
-	// read Secrets. The ENFORCED authorization boundary is the credentialRefPolicy
-	// ValidatingAdmissionPolicy (dist/chart, credentialRefPolicy.enable; ADR-0009, #251):
-	// when enabled the apiserver requires the CR's writer to hold `get` on the referenced
-	// Secret, so the writer cannot borrow a Secret it could not read itself. That policy is
-	// OPT-IN and OFF by default (enable=false), so out of the box the two gates below are a
+	// read Secrets. The authorization boundary is the chart's credentialRefPolicy
+	// ValidatingAdmissionPolicy (ADR-0009, #251) with validationActions [Deny]: the apiserver
+	// then requires the CR's writer to hold `get` on the referenced Secret. The chart defaults
+	// to [Warn, Audit] and other installs ship no policy, so by default the two gates below
+	// are a
 	// PARTIAL mitigation only — NOT an authorization boundary — raising the bar against a CR
 	// author pointing the operator at an arbitrary Secret and shipping its contents to a
 	// CR-controlled endpoint:
