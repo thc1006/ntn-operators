@@ -341,6 +341,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The operator no longer sends `satSwitchWithResync` to the gNB (#473).** On OCUDU 26.10 the
+  pushed block can change the serving satellite's broadcast ephemeris. `NTNCellConfig` reports
+  `SatSwitchDelivered=False` while the field is set, and `kMac` is no longer delivered (#52).
+  The Go field `provider.RuntimeUpdate.SatSwitch` is removed, and so is
+  `status.lastPushedSatSwitchDigest`, which no release had.
+
 - Updated `grpc`, OpenTelemetry, `go-openapi` and `cel-go` past the advisories that have a fixed version, including ones listed only on the upstream repositories.
 
 - **The Makefile and the release workflow use Helm 4.3.3 (#428).** Upgrading a release that Helm
@@ -899,6 +905,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the published bundles.
 
 ### Upgrade notes
+
+- **`satSwitchWithResync` stops being sent; v0.7.0 sent it with every runtime push.** If a 26.10
+  gNB got a switch whose `epochUnixMs` is still ahead, restart it: the target is queued as serving
+  ephemeris, and no newer serving ephemeris is broadcast until that time. The exception is a gNB
+  whose boot config defines a switch and that got the block with every push since it started. A
+  switch defined in the boot config is removed by the operator's next push. v0.7.0 sends the switch
+  again, so remove the field before rolling back, while this operator can still clear
+  `SatSwitchDelivered`.
 
 - **The durable OMM cache needs a key Secret.** The operator keeps an HMAC key in a Secret in its own
   namespace (`--omm-cache-key-secret`, default `ntn-operators-omm-cache-key`) and needs `create` on

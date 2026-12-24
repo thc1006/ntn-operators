@@ -22,7 +22,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -216,6 +215,25 @@ func ephemerisPushRequeueInterval(reason string) time.Duration {
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
+const satSwitchNotSentMessage = "satSwitchWithResync, including kMac, is not sent to the gNB: " +
+	"sending it can change what OCUDU 26.10 broadcasts for the serving satellite (#473)"
+
+// setSatSwitchCondition reports a configured satSwitchWithResync as not delivered, and returns
+// whether the report changed. No switch is sent: with the boot config the operator generates,
+// OCUDU 26.10 gives the target the serving satellite's index (#473).
+func setSatSwitchCondition(cc *ntnv1alpha1.NTNCellConfig) bool {
+	if cc.Spec.NTN.SatSwitchWithResync == nil {
+		return meta.RemoveStatusCondition(&cc.Status.Conditions, ntnv1alpha1.ConditionSatSwitchDelivered)
+	}
+	return meta.SetStatusCondition(&cc.Status.Conditions, metav1.Condition{
+		Type:               ntnv1alpha1.ConditionSatSwitchDelivered,
+		Status:             metav1.ConditionFalse,
+		Reason:             "NotSent",
+		Message:            satSwitchNotSentMessage,
+		ObservedGeneration: cc.Generation,
+	})
+}
+
 // emitConfigApplied records the ConfigApplied Normal event. It is invoked on every
 // reconcile path that persists a ConfigApplied=True transition (the
 // ephemeris-push-failure early return as well as the full-success path), so the
@@ -227,13 +245,12 @@ func (r *NTNCellConfigReconciler) emitConfigApplied(cc *ntnv1alpha1.NTNCellConfi
 	}
 	r.Recorder.Eventf(cc, nil, corev1.EventTypeNormal, "ConfigApplied", "ConfigApplied",
 		"Applied NTN config (koffset=%d) via %s", spec.NTN.CellSpecificKoffset, spec.Provider.Type)
-	// A satSwitchWithResync on the ConfigMap path (no remoteControl+cellID) cannot be
-	// delivered (its k_mac has no bootstrap-YAML surface, issue #52). Surface it here,
-	// gated on the same ConfigApplied episode as its caller (configApplyChanged), so it
-	// warns once per spec rather than on every (minutely) push-failure requeue.
-	if spec.NTN.SatSwitchWithResync != nil && (spec.Provider.RemoteControl == nil || spec.CellID == nil) {
+}
+
+func (r *NTNCellConfigReconciler) emitSatSwitchIgnored(cc *ntnv1alpha1.NTNCellConfig) {
+	if r.Recorder != nil && cc.Spec.NTN.SatSwitchWithResync != nil {
 		r.Recorder.Eventf(cc, nil, corev1.EventTypeWarning, "SatSwitchIgnored", "SatSwitchIgnored",
-			"%s", "satSwitchWithResync (incl. k_mac) requires remoteControl+cellID; ignored on the ConfigMap path")
+			"%s", satSwitchNotSentMessage)
 	}
 }
 
@@ -267,6 +284,9 @@ func (r *NTNCellConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if done, result, err := r.handleFinalizer(ctx, cc, prov); done {
 		return result, err
 	}
+
+	// Set before the provider steps so that every status write below carries it.
+	switchChanged := setSatSwitchCondition(cc)
 
 	// Step 4: Validate provider.
 	if r.Providers == nil {
@@ -420,6 +440,13 @@ func (r *NTNCellConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// failure cannot swallow it (the WO-20 emit-after-persist discipline).
 	cadenceWarn, cadenceEpisode := r.applySIB19CadenceCondition(cc, spec)
 	emitCadenceWarn := func() { r.emitSIB19CadenceWarning(cc, cadenceWarn, cadenceEpisode) }
+	// switchChanged covers an object applied before the condition existed; configApplyChanged
+	// covers a first apply that succeeds after the condition was already written.
+	emitSwitchWarn := func() {
+		if switchChanged || configApplyChanged {
+			r.emitSatSwitchIgnored(cc)
+		}
+	}
 
 	// Step 8: Push runtime ephemeris update if ephemerisRef is configured.
 	// Keep ConfigApplied semantics independent from ephemeris push status.
@@ -458,6 +485,7 @@ func (r *NTNCellConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				r.emitConfigApplied(cc, spec)
 			}
 			emitCadenceWarn()
+			emitSwitchWarn()
 			// Count EVERY real push failure by reason (I-19), NOT once per episode:
 			// _errors_total is a failure counter, and the shipped NTNEphemerisPushFailing
 			// alert is increase(...[15m]) > 0 for 15m — which only stays firing while the
@@ -514,6 +542,7 @@ func (r *NTNCellConfigReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		r.emitConfigApplied(cc, spec)
 	}
 	emitCadenceWarn()
+	emitSwitchWarn()
 
 	log.Info("NTN cell configuration applied successfully")
 	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
@@ -649,20 +678,6 @@ func (r *NTNCellConfigReconciler) pushEphemerisUpdateIfNeeded(
 	marker := ephemerisPushMarker(eph)
 	if isEphemerisPushUpToDate(cc, marker) {
 		return false, marker, nil
-	}
-
-	// A satSwitchWithResync is runtime-only (its k_mac has no bootstrap-YAML
-	// surface, issue #52). On the ConfigMap path it cannot be delivered, so make
-	// that observable instead of silently dropping it — a cell that sets a switch
-	// without remoteControl+cellID is misconfigured.
-	if spec.NTN.SatSwitchWithResync != nil {
-		// The SatSwitchIgnored Warning is emitted post-persist, once per ConfigApplied
-		// episode, in emitConfigApplied — NOT here. Emitting inline re-fired it on every
-		// (minutely) push-failure requeue, since this path is re-entered whenever the
-		// push is not up to date, which it never is while the push keeps failing.
-		logf.FromContext(ctx).V(1).Info(
-			"satSwitchWithResync is set but ignored: it requires spec.provider.remoteControl and spec.cellID (runtime push); the ConfigMap path cannot deliver it",
-			"cell", cc.Name)
 	}
 
 	// ConfigMap bootstrap path (backward compatible): push the CR's static
@@ -803,7 +818,7 @@ func (r *NTNCellConfigReconciler) pushRuntimeEphemeris(
 	// re-propagated to a fresh epoch — the watch fans that out to this reconcile, so
 	// keying on the epoch (not the 2h-stable LastUpdated) keeps the gNB fresh between
 	// GP fetches and recovers it after a gNB restart. Same epoch ⇒ same marker ⇒ no
-	// redundant push; spec changes (koffset/TA/satSwitch) still re-push via the
+	// redundant push; spec changes (koffset/TA) still re-push via the
 	// ObservedGeneration check in isEphemerisPushUpToDate. Deliberately placed AFTER the
 	// currency gates above, so a same-marker reconcile still re-validates freshness
 	// instead of short-circuiting past it (#221 review finding 1).
@@ -821,21 +836,6 @@ func (r *NTNCellConfigReconciler) pushRuntimeEphemeris(
 		EpochUnixMs:       state.EpochUnixMs,
 		UlSyncValidityDur: ulSync,
 		Ephemeris:         provider.EphemerisUpdate{ECEF: &ecef},
-	}
-	// Attach a pending satellite switch (issue #52 / #49 mechanism): it rides in the same per-cell
-	// frame as the serving ephemeris (the only surface that carries k_mac; OCUDU requires the cell's
-	// ephemeris_info anyway). But attach it ONLY when its intent changed since the last successful
-	// send: the serving ephemeris is set-state and safe to re-push on every ~3-min epoch heartbeat,
-	// whereas sat_switch_with_resync may carry MAC/RRC-resync command semantics whose idempotency is
-	// unproven upstream (issue #207) — re-sending it on every heartbeat (~40x more often since #204's
-	// epoch cadence) could re-trigger the switch. A new/changed switch still delivers promptly: the
-	// spec edit bumps the generation, so isEphemerisPushUpToDate re-pushes on this reconcile.
-	switchDigest := ""
-	if spec.NTN.SatSwitchWithResync != nil {
-		switchDigest = satSwitchIntentDigest(spec.NTN.SatSwitchWithResync)
-		if switchDigest != cc.Status.LastPushedSatSwitchDigest {
-			update.SatSwitch = spec.NTN.SatSwitchWithResync
-		}
 	}
 	// Endpoint egress containment (#251, ADR-0009): the destination host must be on the admin
 	// allow-list. Checked BEFORE the Secret is read, so a non-allowlisted endpoint is refused without
@@ -892,25 +892,7 @@ func (r *NTNCellConfigReconciler) pushRuntimeEphemeris(
 		}
 		return false, marker, newEphemerisPushError(reason, fmt.Errorf("provider PushRuntimeUpdate: %w", err))
 	}
-	// Record the delivered switch intent so an identical switch is not re-attached on the next
-	// ephemeris heartbeat. "" when no switch is configured, so removing then re-adding a switch
-	// re-sends it (each transition bumps the generation, forcing this push path via re-push).
-	cc.Status.LastPushedSatSwitchDigest = switchDigest
 	return true, marker, nil
-}
-
-// satSwitchIntentDigest is a canonical content digest of a pending satellite switch, used to
-// re-send it only when its intent changes (pushRuntimeEphemeris). SatSwitchWithResync has no map
-// fields, so json.Marshal is deterministic.
-func satSwitchIntentDigest(sw *ntnv1alpha1.SatSwitchWithResync) string {
-	b, err := json.Marshal(sw)
-	if err != nil {
-		// A struct with no unmarshalable fields cannot fail to marshal; treat a theoretical error
-		// as "always changed" — safe (re-sends) rather than silently dropping the switch.
-		return "marshal-error"
-	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 const (

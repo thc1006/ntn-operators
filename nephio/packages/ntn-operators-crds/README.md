@@ -11,7 +11,7 @@ This package installs four CRDs on a Kubernetes cluster. It does not install the
 | `Kptfile` | Package metadata. No mutation pipeline — CRDs are installed as-is. |
 | `satelliteephemeris-crd.yaml` | `SatelliteEphemeris` — satellite ephemeris tracking, SGP4 propagation, pass-window prediction. |
 | `groundstationlifecycles-crd.yaml` | `GroundStationLifecycle` — ground-station edge node lifecycle (firmware OTA, health, hardware match). |
-| `ntncellconfigs-crd.yaml` | `NTNCellConfig` — 3GPP TS 38.331 NTN-Config-r17 cell parameters (ephemeris, k-offset, TA, polarization, k_mac). |
+| `ntncellconfigs-crd.yaml` | `NTNCellConfig` — 3GPP TS 38.331 NTN-Config-r17 cell parameters (ephemeris, k-offset, TA, polarization). |
 | `ntnslices-crd.yaml` | `NTNSlice` — geo-satellite resilient slice with failover policy, QoS mapping, billing, and session continuity fields. |
 
 The CRD YAMLs are regenerated from `api/v1alpha1/*_types.go` via `controller-gen` and synced into this package by `make nephio-sync`. Do not edit them by hand.

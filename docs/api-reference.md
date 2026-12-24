@@ -773,8 +773,8 @@ with `dl:` / `ul:` sub-keys, matching this CRD layout.<br/>
         <td><b><a href="#ntncellconfigspecntnsatswitchwithresync">satSwitchWithResync</a></b></td>
         <td>object</td>
         <td>
-          satSwitchWithResync provides satellite switch handover hints to UEs during
-satellite-to-satellite transitions. 3GPP Release 18 SIB19 field.<br/>
+          satSwitchWithResync is a satellite-to-satellite switch (3GPP Release 18 SIB19).
+The operator does not send it to the gNB: see the SatSwitchDelivered condition and #473.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1290,8 +1290,8 @@ referenceLocation defines the NTN cell reference location.
 
 
 
-satSwitchWithResync provides satellite switch handover hints to UEs during
-satellite-to-satellite transitions. 3GPP Release 18 SIB19 field.
+satSwitchWithResync is a satellite-to-satellite switch (3GPP Release 18 SIB19).
+The operator does not send it to the gNB: see the SatSwitchDelivered condition and #473.
 
 <table>
     <thead>
@@ -1317,8 +1317,8 @@ Required: OCUDU rejects a sat_switch_with_resync that has no ntn_cfg.<br/>
         <td>integer</td>
         <td>
           epochUnixMs is the reference epoch for the target assistance info, in Unix
-milliseconds. 0 omits the field. Unlike the serving-cell epoch, OCUDU does
-not require the sat-switch epoch to be in the future.<br/>
+milliseconds. 0 means unset. Unlike the serving-cell epoch, OCUDU does not
+require the sat-switch epoch to be in the future.<br/>
           <br/>
             <i>Format</i>: int64<br/>
         </td>
@@ -1328,7 +1328,7 @@ not require the sat-switch epoch to be in the future.<br/>
         <td>object</td>
         <td>
           gatewayLocation is the target satellite's NTN gateway (feeder) location,
-emitted as OCUDU's ntn_gateway_location geodetic coordinates.<br/>
+which OCUDU calls ntn_gateway_location.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1347,7 +1347,7 @@ to OCUDU's ssb_time_offset_sf.<br/>
         <td>integer</td>
         <td>
           tServiceStartUnixMs is when the target satellite starts serving, in Unix
-milliseconds. 0 omits the field.<br/>
+milliseconds. 0 means unset.<br/>
           <br/>
             <i>Format</i>: int64<br/>
         </td>
@@ -1410,15 +1410,8 @@ It tunes the k-offset applied to MAC CE contention-based resolution so UE
 MAC feedback stays time-aligned with the satellite round-trip; distinct from
 cellSpecificKoffset (PUSCH/PDSCH offset).
 
-This is the ONLY OCUDU surface that accepts k_mac (issue #52): the runtime
-ntn_config_update command's sat_switch_with_resync.ntn_cfg. k_mac is NOT in
-OCUDU's bootstrap YAML on any cell (serving, neighbor, or satswitch), so the
-serving-cell static config remains 7/8 on the ntn_config field set by design.
-
-The 1..512 bound here is LOAD-BEARING: OCUDU's runtime update path does not
-range-check k_mac (verified against a live gNB — it accepts out-of-range
-values that would then violate the ASN.1 kmac-r17 constraint), so this CRD
-validation is the only guard keeping a 3GPP-invalid k_mac off the wire.<br/>
+The operator does not send it (#52, #473). The CRD enforces 1..512 because
+OCUDU 26.10's runtime update does not.<br/>
           <br/>
             <i>Minimum</i>: 1<br/>
             <i>Maximum</i>: 512<br/>
@@ -1439,10 +1432,7 @@ distinct from the serving-cell ntn_ul_sync_validity_duration key.<br/>
         <td><b><a href="#ntncellconfigspecntnsatswitchwithresyncntnconfigtainfo">taInfo</a></b></td>
         <td>object</td>
         <td>
-          taInfo provides the target satellite's timing-advance parameters. The
-runtime ntn_cfg accepts only ta_common / ta_common_drift /
-ta_common_drift_variant — NOT ta_common_offset (that key is YAML-only), so
-taInfo.taCommonOffset is ignored when pushed here.<br/>
+          taInfo provides the target satellite's timing-advance parameters.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1634,10 +1624,7 @@ ephemerisECEF (SGP4 state vector) for those. Max is 900000 (90°).<br/>
 
 
 
-taInfo provides the target satellite's timing-advance parameters. The
-runtime ntn_cfg accepts only ta_common / ta_common_drift /
-ta_common_drift_variant — NOT ta_common_offset (that key is YAML-only), so
-taInfo.taCommonOffset is ignored when pushed here.
+taInfo provides the target satellite's timing-advance parameters.
 
 <table>
     <thead>
@@ -1704,7 +1691,7 @@ taInfo is set — explicitly provide 0 for GEO satellites.<br/>
 
 
 gatewayLocation is the target satellite's NTN gateway (feeder) location,
-emitted as OCUDU's ntn_gateway_location geodetic coordinates.
+which OCUDU calls ntn_gateway_location.
 
 <table>
     <thead>
@@ -2203,16 +2190,6 @@ NTNCellConfigStatus defines the observed state of NTNCellConfig.
         <td>string</td>
         <td>
           configMapRef is the name of the ConfigMap containing the generated config.<br/>
-        </td>
-        <td>false</td>
-      </tr><tr>
-        <td><b>lastPushedSatSwitchDigest</b></td>
-        <td>string</td>
-        <td>
-          lastPushedSatSwitchDigest is the content digest of the sat_switch_with_resync last delivered
-to the gNB by the runtime push. The switch is re-attached to a runtime update only when this
-changes, so a (possibly non-idempotent) MAC/RRC-resync command is not re-sent on every
-ephemeris heartbeat (issue #207). Empty when no switch has been sent.<br/>
         </td>
         <td>false</td>
       </tr></tbody>

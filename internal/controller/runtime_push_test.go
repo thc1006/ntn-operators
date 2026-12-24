@@ -173,127 +173,6 @@ func TestPushEphemerisUpdateIfNeeded_RuntimePath_ExplicitUlSyncValidity(t *testi
 	}
 }
 
-// A pending satSwitchWithResync must ride along in the runtime push (issue #52 —
-// the only surface that carries k_mac), delivered with the serving ephemeris.
-func TestPushEphemerisUpdateIfNeeded_SatSwitchAttached(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := ntnv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme: %v", err)
-	}
-	eph := ephWithPropagatedState(time.Now().Add(time.Hour).UnixMilli())
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(eph).Build()
-	r := &NTNCellConfigReconciler{Client: c}
-	mock := &provider.MockProvider{}
-
-	kmac := 200
-	cc := ccWithRemoteControl()
-	cc.Spec.NTN.SatSwitchWithResync = &ntnv1alpha1.SatSwitchWithResync{
-		NTNConfig: ntnv1alpha1.SatSwitchNTNConfig{
-			EphemerisECEF: &ntnv1alpha1.EphemerisECEF{PosX: 6000000, PosY: 1, PosZ: 1},
-			KMac:          &kmac,
-		},
-	}
-
-	pushed, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
-	if err != nil || !pushed {
-		t.Fatalf("push: pushed=%v err=%v", pushed, err)
-	}
-	if mock.LastRuntime == nil || mock.LastRuntime.SatSwitch == nil {
-		t.Fatal("sat switch was not attached to the runtime push")
-	}
-	if k := mock.LastRuntime.SatSwitch.NTNConfig.KMac; k == nil || *k != 200 {
-		t.Errorf("k_mac not propagated to the push: %+v", mock.LastRuntime.SatSwitch.NTNConfig)
-	}
-}
-
-// TestPushEphemerisUpdateIfNeeded_SatSwitchGatedOnIntent pins that a pending switch is delivered
-// ONCE per intent, not re-sent on every ephemeris heartbeat (issue #207). The serving ephemeris is
-// set-state and re-pushes on every ~3-min epoch (since #204), but sat_switch_with_resync may carry
-// MAC/RRC-resync command semantics whose idempotency is unproven, so an unchanged switch must not
-// ride every heartbeat; a CHANGED intent must re-send. Mutation: drop the
-// `switchDigest != cc.Status.LastPushedSatSwitchDigest` gate → push 2 re-attaches the identical
-// switch and the "must NOT re-send" assertion fails.
-func TestPushEphemerisUpdateIfNeeded_SatSwitchGatedOnIntent(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := ntnv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme: %v", err)
-	}
-	eph := ephWithPropagatedState(time.Now().Add(time.Hour).UnixMilli())
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(eph).Build()
-	r := &NTNCellConfigReconciler{Client: c}
-	mock := &provider.MockProvider{}
-
-	kmac := 200
-	cc := ccWithRemoteControl()
-	cc.Spec.NTN.SatSwitchWithResync = &ntnv1alpha1.SatSwitchWithResync{
-		NTNConfig: ntnv1alpha1.SatSwitchNTNConfig{
-			EphemerisECEF: &ntnv1alpha1.EphemerisECEF{PosX: 6000000, PosY: 1, PosZ: 1},
-			KMac:          &kmac,
-		},
-	}
-
-	// Push 1: a new switch intent (empty stored digest) → attached + recorded in status.
-	if _, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock); err != nil {
-		t.Fatalf("push 1: %v", err)
-	}
-	if mock.LastRuntime.SatSwitch == nil {
-		t.Fatal("push 1: a new switch intent must be attached")
-	}
-	if cc.Status.LastPushedSatSwitchDigest == "" {
-		t.Fatal("push 1: the delivered switch intent must be recorded in status")
-	}
-
-	// Push 2: same intent → the serving ephemeris still pushes (set-state), but the switch must NOT
-	// re-attach on the heartbeat.
-	mock.LastRuntime = nil
-	if _, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock); err != nil {
-		t.Fatalf("push 2: %v", err)
-	}
-	if mock.LastRuntime == nil {
-		t.Fatal("push 2: the serving ephemeris must still be pushed")
-	}
-	if mock.LastRuntime.SatSwitch != nil {
-		t.Fatal("push 2: an unchanged switch intent must NOT be re-attached on the ephemeris heartbeat (#207)")
-	}
-
-	// Push 3: the switch intent changes (different k_mac) → re-attached.
-	newK := 201
-	cc.Spec.NTN.SatSwitchWithResync.NTNConfig.KMac = &newK
-	mock.LastRuntime = nil
-	if _, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock); err != nil {
-		t.Fatalf("push 3: %v", err)
-	}
-	if mock.LastRuntime.SatSwitch == nil || mock.LastRuntime.SatSwitch.NTNConfig.KMac == nil ||
-		*mock.LastRuntime.SatSwitch.NTNConfig.KMac != 201 {
-		t.Fatal("push 3: a changed switch intent must be re-attached")
-	}
-}
-
-// Without a pending switch, the runtime push must not carry a sat-switch block.
-func TestPushEphemerisUpdateIfNeeded_NoSatSwitchByDefault(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := ntnv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme: %v", err)
-	}
-	eph := ephWithPropagatedState(time.Now().Add(time.Hour).UnixMilli())
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(eph).Build()
-	r := &NTNCellConfigReconciler{Client: c}
-	mock := &provider.MockProvider{}
-
-	cc := ccWithRemoteControl()
-	pushed, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
-	if err != nil || !pushed {
-		t.Fatalf("push: pushed=%v err=%v", pushed, err)
-	}
-	// Must actually have pushed (so the SatSwitch==nil check below isn't vacuous).
-	if mock.RuntimeCalls != 1 || mock.LastRuntime == nil {
-		t.Fatalf("expected exactly one runtime push, got RuntimeCalls=%d", mock.RuntimeCalls)
-	}
-	if mock.LastRuntime.SatSwitch != nil {
-		t.Error("runtime push carried a sat-switch when none was configured")
-	}
-}
-
 // Backward compatibility: without remoteControl, the reconciler must use the
 // ConfigMap PushEphemerisUpdate path with the CR's static ephemeris.
 func TestPushEphemerisUpdateIfNeeded_BackwardCompatConfigMapPath(t *testing.T) {
@@ -699,8 +578,8 @@ func TestPushEphemerisUpdateIfNeeded_CrashBeforeStatusPersists_RepushIsIdempoten
 	if epoch1 != futureMs || epoch2 != futureMs {
 		t.Fatalf("both pushes must carry the same propagated epoch %d; got %d then %d", futureMs, epoch1, epoch2)
 	}
-	// Stronger than marker+epoch: the WHOLE runtime frame (cell, epoch, UL-sync validity, ephemeris payload,
-	// satSwitch) AND the resolved target must be identical across the two pushes. RuntimeHistory/TargetHistory
+	// Stronger than marker+epoch: the WHOLE runtime frame (cell, epoch, UL-sync validity, ephemeris payload)
+	// AND the resolved target must be identical across the two pushes. RuntimeHistory/TargetHistory
 	// hold a DEEP COPY of each call, so this compares the actual frames, not an aliased view of the latest one.
 	if len(mock.RuntimeHistory) != 2 || len(mock.TargetHistory) != 2 {
 		t.Fatalf("expected 2 recorded runtime frames + targets; got %d / %d", len(mock.RuntimeHistory), len(mock.TargetHistory))
@@ -724,75 +603,5 @@ func TestPushEphemerisUpdateIfNeeded_CrashBeforeStatusPersists_RepushIsIdempoten
 	}
 	if pushed3 || mock.RuntimeCalls != 2 {
 		t.Fatalf("once the marker persists the dedup must close (no re-push); pushed=%v calls=%d", pushed3, mock.RuntimeCalls)
-	}
-}
-
-// TestPushEphemerisUpdateIfNeeded_CrashBeforeStatus_PendingSatSwitch_IsIdempotent (#230 item 6, satSwitch
-// path): a pending SatSwitchWithResync — the most state-changing runtime payload, and the only surface
-// carrying k_mac (#52) — rides on every runtime push. If the leader crashes after PushRuntimeUpdate but
-// before persisting the marker, the new leader re-pushes with the SAME pending switch at the SAME epoch. This
-// must be an EXACT idempotent duplicate (identical switch incl. k_mac, same epoch-keyed marker) — a repeated
-// same-epoch frame, NOT a new/mutated delta (whether OCUDU dedups it by epoch is the runtime's concern, not
-// asserted here). This complements the ephemeris-only crash-dedup test above, which only excused the satSwitch
-// case in a comment.
-func TestPushEphemerisUpdateIfNeeded_CrashBeforeStatus_PendingSatSwitch_IsIdempotent(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := ntnv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme: %v", err)
-	}
-	eph := ephWithPropagatedState(time.Now().Add(time.Hour).UnixMilli())
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(eph).Build()
-	r := &NTNCellConfigReconciler{Client: c}
-	mock := &provider.MockProvider{}
-	cc := ccWithRemoteControl()
-	kmac := 42
-	cc.Spec.NTN.SatSwitchWithResync = &ntnv1alpha1.SatSwitchWithResync{
-		NTNConfig: ntnv1alpha1.SatSwitchNTNConfig{
-			EphemerisECEF: &ntnv1alpha1.EphemerisECEF{PosX: 7000000, PosY: 1000000, PosZ: 2000000},
-			KMac:          &kmac,
-		},
-		EpochUnixMs: 1893456000000,
-	}
-
-	// Push #1: the leader pushes ephemeris + the pending satSwitch.
-	pushed1, marker1, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
-	if err != nil || !pushed1 || mock.RuntimeCalls != 1 {
-		t.Fatalf("push #1: pushed=%v err=%v calls=%d", pushed1, err, mock.RuntimeCalls)
-	}
-	if mock.LastRuntime.SatSwitch == nil {
-		t.Fatal("push #1 must carry the pending satSwitch")
-	}
-	sw1 := *mock.LastRuntime.SatSwitch
-
-	// CRASH before status persists → the new leader re-pushes the same unchanged state. The crash
-	// means the status write — which carries lastPushedSatSwitchDigest — never persisted, so the new
-	// leader reads it empty and MUST re-carry the switch. The crash-idempotency contract (#230 item 6)
-	// therefore still holds: an un-recorded switch is re-sent (only a DURABLY recorded intent is gated
-	// off the heartbeat, #207).
-	cc.Status.LastPushedSatSwitchDigest = ""
-	pushed2, marker2, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
-	if err != nil || !pushed2 || mock.RuntimeCalls != 2 {
-		t.Fatalf("re-push #2: pushed=%v err=%v calls=%d", pushed2, err, mock.RuntimeCalls)
-	}
-	if mock.LastRuntime.SatSwitch == nil {
-		t.Fatal("re-push #2 must re-carry the pending satSwitch")
-	}
-	sw2 := *mock.LastRuntime.SatSwitch
-
-	// The re-push is an EXACT idempotent duplicate: same epoch-keyed marker, the identical satSwitch (same
-	// k_mac, target ephemeris, epoch), and a byte-identical whole frame — a repeated same-epoch push, not a new
-	// delta. (Whether OCUDU dedups it by epoch is the runtime's concern, not asserted here.)
-	if marker1 != marker2 {
-		t.Fatalf("re-push marker must be identical; got %q then %q", marker1, marker2)
-	}
-	if !reflect.DeepEqual(sw1, sw2) {
-		t.Fatalf("re-push satSwitch must be an identical duplicate; got %+v then %+v", sw1, sw2)
-	}
-	if len(mock.RuntimeHistory) != 2 {
-		t.Fatalf("expected 2 recorded runtime frames; got %d", len(mock.RuntimeHistory))
-	}
-	if !reflect.DeepEqual(mock.RuntimeHistory[0], mock.RuntimeHistory[1]) {
-		t.Fatalf("re-push runtime frame (incl. satSwitch) must be byte-identical; got %+v then %+v",
-			mock.RuntimeHistory[0], mock.RuntimeHistory[1])
 	}
 }

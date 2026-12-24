@@ -94,9 +94,6 @@ func (m *MockProvider) PushRuntimeUpdate(_ context.Context, target ResolvedRemot
 	// Deep-copy the frame into the history so a later mutation/aliasing of the caller's pointers cannot
 	// retroactively change what we recorded for THIS call.
 	hist := update
-	if update.SatSwitch != nil {
-		hist.SatSwitch = update.SatSwitch.DeepCopy()
-	}
 	if update.Ephemeris.ECEF != nil {
 		hist.Ephemeris.ECEF = update.Ephemeris.ECEF.DeepCopy()
 	}
