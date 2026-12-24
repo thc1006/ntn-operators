@@ -16,6 +16,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +55,8 @@ const (
 	// post-restart fetch is a conditional GET (304), not a full re-download.
 	ommCacheAnnETag         = "ntn.operators.dev/omm-etag"
 	ommCacheAnnLastModified = "ntn.operators.dev/omm-last-modified"
-	ommCacheAnnMAC          = "ntn.operators.dev/omm-mac" // ommCacheMAC, ADR 0014
+	ommCacheAnnSelection    = "ntn.operators.dev/omm-selection" // cacheSelection of the payload
+	ommCacheAnnMAC          = "ntn.operators.dev/omm-mac"       // ommCacheMAC, ADR 0014
 
 	ommCacheConfigMapSuffix = "-omm-cache"
 	maxOMMCacheBytes        = 900 * 1024 // under the 1 MiB ConfigMap limit; larger sets skip persist
@@ -98,6 +101,38 @@ func ommCacheConfigMapName(eph *ntnv1alpha1.SatelliteEphemeris) string {
 	return prefix + "-" + h + ommCacheConfigMapSuffix
 }
 
+// cappedSelection matches no selectionKey, for a payload the cap cut short.
+const cappedSelection = "capped"
+
+// cacheSelection is what to record beside the payload of result.
+func cacheSelection(result ephemeris.GPFetchResult, spec ntnv1alpha1.SatelliteEphemerisSpec) string {
+	var norad []int
+	if spec.Satellites != nil {
+		norad = spec.Satellites.NoradIDs
+	}
+	if len(ephemeris.FilterOMMs(result.OMMs, norad)) > maxPropagatedStates {
+		return cappedSelection
+	}
+	return selectionKey(spec)
+}
+
+// selectionKey identifies which satellites a persisted subset was cut for.
+func selectionKey(spec ntnv1alpha1.SatelliteEphemerisSpec) string {
+	if spec.Satellites == nil || len(spec.Satellites.NoradIDs) == 0 {
+		return "all"
+	}
+	ids := slices.Clone(spec.Satellites.NoradIDs)
+	slices.Sort(ids)
+	return fmt.Sprint(slices.Compact(ids))
+}
+
+// redateCapped reports whether a capped payload's fetched-at is too old to stand for the last
+// download, which paces the full download after a restart.
+func redateCapped(selection string, cm *corev1.ConfigMap, fetchedAt time.Time) bool {
+	stored, _ := time.Parse(time.RFC3339Nano, cm.Annotations[ommCacheAnnFetchedAt])
+	return selection == cappedSelection && fetchedAt.Sub(stored) >= minRefreshInterval
+}
+
 // ommCachePayload is the tracked, capped set propagateStates would use (never the full GP
 // response). sgp4.OMM's CelesTrak JSON tags let it round-trip through ephemeris.ParseValidOMMs on restore.
 func ommCachePayload(result ephemeris.GPFetchResult, eph *ntnv1alpha1.SatelliteEphemeris) []sgp4.OMM {
@@ -119,7 +154,8 @@ func ommDigest(b []byte) string {
 
 // persistOMMCache best-effort writes the last-good tracked OMMs to the owner-ref'd ConfigMap.
 // Failures are logged and swallowed (persistence is a restart enhancement, not the live path);
-// identical payloads no-op so the ~2 h fetch cadence does not churn resourceVersion (#204-G3).
+// unchanged payloads no-op so the ~2 h fetch cadence does not churn resourceVersion (#204-G3),
+// except to date a capped one.
 func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, result ephemeris.GPFetchResult, fetchKey string,
 ) {
@@ -146,7 +182,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 		metrics.OMMCachePersistTotal.WithLabelValues(eph.Namespace, eph.Name, "skipped_oversize").Inc()
 		return
 	}
-	digest := ommDigest(data)
+	digest, selection := ommDigest(data), cacheSelection(result, eph.Spec)
 	key := client.ObjectKey{Namespace: eph.Namespace, Name: ommCacheConfigMapName(eph)}
 
 	// Read uncached (APIReader) so configmaps get suffices and we do not start an informer that
@@ -158,7 +194,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	switch {
 	case apierrors.IsNotFound(getErr):
 		cm = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
-		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
+		stampOMMCache(cm, eph, fetchKey, digest, selection, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
 		if err := controllerutil.SetControllerReference(eph, cm, r.Scheme); err != nil {
 			log.V(1).Info("omm-cache: owner ref failed; skipping persist", "err", err.Error())
 			return
@@ -175,10 +211,11 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	default:
 		if ommCacheMACValid(macKey, cm) && cm.Labels[ommCacheLabelKey] == ommCacheLabelValue &&
 			cm.Annotations[ommCacheAnnDigest] == digest &&
-			cm.Annotations[ommCacheAnnUID] == string(eph.UID) && cm.Annotations[ommCacheAnnFetchKey] == fetchKey {
-			return // unchanged and intact; fetched-at stays at the first fetch of this payload
+			cm.Annotations[ommCacheAnnUID] == string(eph.UID) && cm.Annotations[ommCacheAnnFetchKey] == fetchKey &&
+			cm.Annotations[ommCacheAnnSelection] == selection && !redateCapped(selection, cm, result.FetchedAt) {
+			return // unchanged and intact; an uncapped payload keeps its first fetched-at
 		}
-		stampOMMCache(cm, eph, fetchKey, digest, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
+		stampOMMCache(cm, eph, fetchKey, digest, selection, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
 		_ = controllerutil.SetControllerReference(eph, cm, r.Scheme) // adopt for GC if pre-existing
 		if err := r.Update(ctx, cm); err != nil {
 			log.V(1).Info("omm-cache: update failed; skipping persist", "err", err.Error())
@@ -189,7 +226,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	}
 }
 
-func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey, digest string, count int, data string, fetchedAt time.Time, etag, lastModified string, macKey []byte) {
+func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fetchKey, digest, selection string, count int, data string, fetchedAt time.Time, etag, lastModified string, macKey []byte) {
 	if cm.Labels == nil {
 		cm.Labels = map[string]string{}
 	}
@@ -202,6 +239,7 @@ func stampOMMCache(cm *corev1.ConfigMap, eph *ntnv1alpha1.SatelliteEphemeris, fe
 	cm.Annotations[ommCacheAnnDigest] = digest
 	cm.Annotations[ommCacheAnnUID] = string(eph.UID)
 	cm.Annotations[ommCacheAnnCount] = strconv.Itoa(count)
+	cm.Annotations[ommCacheAnnSelection] = selection
 	// Keep the validators in lockstep with the body: clear a stale one when the origin
 	// stops sending it, so a restore never seeds a validator that no longer matches the data.
 	setOrClearAnn(cm.Annotations, ommCacheAnnETag, etag)
@@ -287,6 +325,7 @@ func (r *SatelliteEphemerisReconciler) restoreOMMCache(
 		result:   ephemeris.GPFetchResult{OMMs: omms, SatelliteCount: len(omms), FetchedAt: fetchedAt},
 		fetchKey: fetchKey,
 		uid:      eph.UID,
+		subsetOf: cm.Annotations[ommCacheAnnSelection],
 	})
 	// Re-seed the cold CelesTrak fetcher's cache validators so the first fetch this process
 	// makes is a conditional GET (304) rather than a full re-download. Only the validators are

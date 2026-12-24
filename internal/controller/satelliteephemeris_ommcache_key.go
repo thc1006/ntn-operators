@@ -131,7 +131,7 @@ func ommCacheMAC(key []byte, cm *corev1.ConfigMap) string {
 
 var ommCacheMACAnnotations = []string{
 	ommCacheAnnFetchKey, ommCacheAnnFetchedAt, ommCacheAnnDigest, ommCacheAnnUID,
-	ommCacheAnnCount, ommCacheAnnETag, ommCacheAnnLastModified,
+	ommCacheAnnCount, ommCacheAnnETag, ommCacheAnnLastModified, ommCacheAnnSelection,
 }
 
 // ommCacheMACValid reports whether cm carries a MAC that key produced.

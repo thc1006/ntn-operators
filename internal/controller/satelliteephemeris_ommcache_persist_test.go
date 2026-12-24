@@ -466,3 +466,147 @@ func getResourceVersion(t *testing.T, cli client.Client, key types.NamespacedNam
 	}
 	return cm.ResourceVersion
 }
+
+// notModifiedFetcher answers every conditional request with a 304 and has no body for it.
+type notModifiedFetcher struct {
+	full               ephemeris.GPFetchResult
+	conditional, fulls int
+}
+
+func (f *notModifiedFetcher) Fetch(context.Context, string) (ephemeris.GPFetchResult, error) {
+	f.conditional++
+	return ephemeris.GPFetchResult{NotModified: true, FetchedAt: f.full.FetchedAt}, nil
+}
+
+func (f *notModifiedFetcher) FetchFull(context.Context, string) (ephemeris.GPFetchResult, error) {
+	f.fulls++
+	return f.full, nil
+}
+
+// A subset that is capped, or cut for another selection, is downloaded again after 2 hours.
+func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	feed := func(n int) ephemeris.GPFetchResult {
+		r := ommResultAt(t0)
+		for i := 1; i < n; i++ {
+			o := r.OMMs[0]
+			o.NoradCatID = 40000 + i
+			r.OMMs = append(r.OMMs, o)
+		}
+		r.SatelliteCount = n
+		return r
+	}
+
+	for _, c := range []struct {
+		name          string
+		feed          int
+		before, after []int         // noradIDs when persisted and after the restart
+		age           time.Duration // of the cache at the restart
+		down          bool
+		fulls         int // full downloads; no conditional request goes with them
+		states        int
+	}{
+		{name: "same selection is served", feed: 2, before: []int{25544}, after: []int{25544},
+			age: 3 * time.Hour, states: 1},
+		{name: "another satellite is fetched", feed: 2, before: []int{25544}, after: []int{40001},
+			age: 3 * time.Hour, fulls: 1, states: 1},
+		{name: "but not before the source may be asked again", feed: 2, before: []int{25544}, after: []int{40001},
+			age: time.Hour},
+		{name: "128 satellites fit whole", feed: 128, age: 3 * time.Hour, states: 128},
+		{name: "129 do not", feed: 129, age: 3 * time.Hour, fulls: 1, states: 128},
+		{name: "a failed fetch still serves the subset", feed: 2, before: []int{25544}, after: []int{25544, 40001},
+			age: 3 * time.Hour, down: true, states: 1},
+	} {
+		eph := newOMMCacheEph("eph-sel", "uid-sel")
+		eph.Spec.Source.RefreshInterval = metav1.Duration{Duration: 4 * time.Hour}
+		eph.Spec.Satellites = &ntnv1alpha1.SatelliteSelector{NoradIDs: c.before}
+		cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).WithStatusSubresource(eph).Build()
+		key := types.NamespacedName{Namespace: eph.Namespace, Name: eph.Name}
+		(&SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}).
+			persistOMMCache(ctx, eph, feed(c.feed), fetchInputKey(eph.Spec))
+		got := &ntnv1alpha1.SatelliteEphemeris{}
+		if err := cli.Get(ctx, key, got); err != nil {
+			t.Fatal(err)
+		}
+		got.Spec.Satellites.NoradIDs = c.after
+		if err := cli.Update(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+
+		var fetcher ephemeris.GPFetcher
+		conditional, down := &notModifiedFetcher{full: feed(c.feed)}, &mockGPFetcher{err: context.DeadlineExceeded}
+		fetcher = conditional
+		if c.down {
+			fetcher = down
+		}
+		r := &SatelliteEphemerisReconciler{
+			Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(20), OMMCacheKey: testOMMKey,
+			Fetcher: fetcher, Now: func() time.Time { return t0.Add(c.age) },
+		}
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := cli.Get(ctx, key, got); err != nil {
+			t.Fatal(err)
+		}
+		if conditional.fulls != c.fulls || conditional.conditional != 0 || len(got.Status.PropagatedStates) != c.states ||
+			c.down && down.callCount() != 1 {
+			t.Errorf("%s: %d full and %d conditional requests, %d states",
+				c.name, conditional.fulls, conditional.conditional, len(got.Status.PropagatedStates))
+		}
+	}
+}
+
+// The recorded selection follows the spec even when the payload does not change.
+func TestOMMCache_PersistRecordsANewSelection(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	eph := newOMMCacheEph("eph-note", "uid-note")
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
+	cm := &corev1.ConfigMap{}
+	for _, ids := range [][]int{{25544, 99999}, {25544}} {
+		eph.Spec.Satellites = &ntnv1alpha1.SatelliteSelector{NoradIDs: ids}
+		r.persistOMMCache(ctx, eph, ommResultAt(time.Unix(0, 0)), fetchInputKey(eph.Spec))
+		if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
+			t.Fatal(err)
+		}
+		if got := cm.Annotations[ommCacheAnnSelection]; got != selectionKey(eph.Spec) {
+			t.Errorf("noradIDs %v: recorded %q", ids, got)
+		}
+	}
+}
+
+// An unchanged capped payload is rewritten only to date a download 2 hours or more later.
+func TestOMMCache_CappedPayloadDatesTheLastDownload(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	eph := newOMMCacheEph("eph-date", "uid-date")
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
+	t0 := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	result := ommResultAt(t0)
+	for i := 1; i <= maxPropagatedStates; i++ {
+		o := result.OMMs[0]
+		o.NoradCatID = 40000 + i
+		result.OMMs = append(result.OMMs, o)
+	}
+	cm := &corev1.ConfigMap{}
+	writes, version := 0, ""
+	for _, after := range []time.Duration{0, time.Hour, 3 * time.Hour, 4 * time.Hour} {
+		result.FetchedAt = t0.Add(after)
+		r.persistOMMCache(ctx, eph, result, fetchInputKey(eph.Spec))
+		if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
+			t.Fatal(err)
+		}
+		if cm.ResourceVersion != version {
+			writes, version = writes+1, cm.ResourceVersion
+		}
+	}
+	got, want := cm.Annotations[ommCacheAnnFetchedAt], t0.Add(3*time.Hour).Format(time.RFC3339Nano)
+	if writes != 2 || got != want {
+		t.Errorf("%d writes, fetched-at %s; want 2 and %s", writes, got, want)
+	}
+}
