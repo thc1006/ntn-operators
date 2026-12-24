@@ -715,6 +715,8 @@ type cachedFetch struct {
 	result   ephemeris.GPFetchResult
 	fetchKey string
 	uid      types.UID
+	// subsetOf is the cacheSelection of a restored subset; empty for a whole response.
+	subsetOf string
 
 	// nextFetchAttempt suppresses the UPSTREAM FETCH until this instant after a failure —
 	// INDEPENDENTLY of the reconcile cadence. Previously the fetch backoff WAS the reconcile
@@ -850,7 +852,11 @@ func (r *SatelliteEphemerisReconciler) cacheServe(
 	if !ok {
 		return cachedFetch{}, cacheServeNone
 	}
-	if now.Sub(c.result.FetchedAt) < effectiveInterval {
+	window := effectiveInterval
+	if !c.covers(eph) {
+		window = minRefreshInterval // the soonest the source may be asked again
+	}
+	if now.Sub(c.result.FetchedAt) < window {
 		return c, cacheServeWindow
 	}
 	// Honor an armed fetch backoff — but ONLY while the retry inputs are unchanged. The
@@ -1010,6 +1016,11 @@ func (r *SatelliteEphemerisReconciler) handleSourceHostNotAllowed(
 			reasonSourceHostNotAllowed, reasonSourceHostNotAllowed, "%s", refusal.Error())
 	}
 	return ctrl.Result{RequeueAfter: effectiveInterval}, nil
+}
+
+// covers reports whether the entry is whole, or was cut for eph's selection.
+func (c cachedFetch) covers(eph *ntnv1alpha1.SatelliteEphemeris) bool {
+	return c.subsetOf == "" || c.subsetOf == selectionKey(eph.Spec)
 }
 
 // matchingCache returns the cache entry whose raw upstream payload belongs to THIS object and
@@ -1882,7 +1893,13 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 	}
 
 	fetchStart := time.Now()
-	result, fetchErr := fetcher.Fetch(ctx, eph.Spec.Source.URL)
+	fetch := fetcher.Fetch
+	if full, ok := fetcher.(fullFetcher); ok {
+		if c, cached := r.matchingCache(req.NamespacedName, eph); cached && !c.covers(eph) {
+			fetch = full.FetchFull // a 304 could not complete the subset
+		}
+	}
+	result, fetchErr := fetch(ctx, eph.Spec.Source.URL)
 	// Validators restored for another object answer 304 with nothing this one can use.
 	if full, ok := fetcher.(fullFetcher); ok && fetchErr == nil && result.NotModified && len(result.OMMs) == 0 {
 		if _, cached := r.matchingCache(req.NamespacedName, eph); !cached {

@@ -466,3 +466,113 @@ func getResourceVersion(t *testing.T, cli client.Client, key types.NamespacedNam
 	}
 	return cm.ResourceVersion
 }
+
+// notModifiedFetcher answers every conditional request with a 304 and has no body for it.
+type notModifiedFetcher struct {
+	full               ephemeris.GPFetchResult
+	conditional, fulls int
+}
+
+func (f *notModifiedFetcher) Fetch(context.Context, string) (ephemeris.GPFetchResult, error) {
+	f.conditional++
+	return ephemeris.GPFetchResult{NotModified: true, FetchedAt: f.full.FetchedAt}, nil
+}
+
+func (f *notModifiedFetcher) FetchFull(context.Context, string) (ephemeris.GPFetchResult, error) {
+	f.fulls++
+	return f.full, nil
+}
+
+// A restored subset counts as fresh only if it was cut, whole, for what the object selects.
+func TestReconcile_RestoredSubsetAndSelectionChange(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	feed := func(n int) ephemeris.GPFetchResult {
+		r := ommResultAt(t0)
+		for i := 1; i < n; i++ {
+			o := r.OMMs[0]
+			o.NoradCatID = 40000 + i
+			r.OMMs = append(r.OMMs, o)
+		}
+		r.SatelliteCount = n
+		return r
+	}
+
+	for _, c := range []struct {
+		name          string
+		feed          int
+		before, after []int         // noradIDs when persisted and after the restart
+		age           time.Duration // of the cache at the restart
+		down          bool
+		fulls         int // full downloads; no conditional request goes with them
+		states        int
+	}{
+		{name: "same selection is served", feed: 2, before: []int{25544}, after: []int{25544},
+			age: 3 * time.Hour, states: 1},
+		{name: "another satellite is fetched", feed: 2, before: []int{25544}, after: []int{40001},
+			age: 3 * time.Hour, fulls: 1, states: 1},
+		{name: "but not before the source may be asked again", feed: 2, before: []int{25544}, after: []int{40001},
+			age: time.Hour},
+		{name: "a capped subset is not whole", feed: 200, age: 3 * time.Hour, fulls: 1, states: 128},
+		{name: "a failed fetch still serves the subset", feed: 2, before: []int{25544}, after: []int{25544, 40001},
+			age: 3 * time.Hour, down: true, states: 1},
+	} {
+		eph := newOMMCacheEph("eph-sel", "uid-sel")
+		eph.Spec.Source.RefreshInterval = metav1.Duration{Duration: 4 * time.Hour}
+		eph.Spec.Satellites = &ntnv1alpha1.SatelliteSelector{NoradIDs: c.before}
+		cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).WithStatusSubresource(eph).Build()
+		key := types.NamespacedName{Namespace: eph.Namespace, Name: eph.Name}
+		(&SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}).
+			persistOMMCache(ctx, eph, feed(c.feed), fetchInputKey(eph.Spec))
+		got := &ntnv1alpha1.SatelliteEphemeris{}
+		if err := cli.Get(ctx, key, got); err != nil {
+			t.Fatal(err)
+		}
+		got.Spec.Satellites.NoradIDs = c.after
+		if err := cli.Update(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+
+		var fetcher ephemeris.GPFetcher
+		conditional := &notModifiedFetcher{full: feed(c.feed)}
+		fetcher = conditional
+		if c.down {
+			fetcher = &mockGPFetcher{err: context.DeadlineExceeded}
+		}
+		r := &SatelliteEphemerisReconciler{
+			Client: cli, Scheme: sch, Recorder: events.NewFakeRecorder(20), OMMCacheKey: testOMMKey,
+			Fetcher: fetcher, Now: func() time.Time { return t0.Add(c.age) },
+		}
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := cli.Get(ctx, key, got); err != nil {
+			t.Fatal(err)
+		}
+		if conditional.fulls != c.fulls || conditional.conditional != 0 || len(got.Status.PropagatedStates) != c.states {
+			t.Errorf("%s: %d full and %d conditional requests, %d states",
+				c.name, conditional.fulls, conditional.conditional, len(got.Status.PropagatedStates))
+		}
+	}
+}
+
+// The recorded selection follows the spec even when the payload does not change.
+func TestOMMCache_PersistRecordsANewSelection(t *testing.T) {
+	sch := ommCacheScheme(t)
+	ctx := context.Background()
+	eph := newOMMCacheEph("eph-note", "uid-note")
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).Build()
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, OMMCacheKey: testOMMKey}
+	cm := &corev1.ConfigMap{}
+	for _, ids := range [][]int{{25544, 99999}, {25544}} {
+		eph.Spec.Satellites = &ntnv1alpha1.SatelliteSelector{NoradIDs: ids}
+		r.persistOMMCache(ctx, eph, ommResultAt(time.Unix(0, 0)), fetchInputKey(eph.Spec))
+		if err := cli.Get(ctx, types.NamespacedName{Namespace: "default", Name: ommCacheConfigMapName(eph)}, cm); err != nil {
+			t.Fatal(err)
+		}
+		if got := cm.Annotations[ommCacheAnnSelection]; got != selectionKey(eph.Spec) {
+			t.Errorf("noradIDs %v: recorded %q", ids, got)
+		}
+	}
+}

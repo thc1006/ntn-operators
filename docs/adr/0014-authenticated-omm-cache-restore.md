@@ -75,13 +75,13 @@ data or bypass the source host allow-list.
 - On persist, the operator MUST write `ntn.operators.dev/omm-mac`: HMAC-SHA256
   over a length-prefixed encoding of a version tag, the object's namespace and
   name, the payload, and the fetch key, fetched-at, digest, owner UID, count,
-  ETag and Last-Modified annotations.
+  ETag, Last-Modified and selection annotations.
 - On restore, the operator MUST recompute the MAC and compare it in constant
   time before the digest, identity and payload checks. A missing MAC is counted
   as `refused_unsigned`, a wrong one as `refused_mac`.
 - Persist MUST skip the write only when the stored object verifies under the
-  current key and has the cache label and the same payload digest, owner UID
-  and fetch key, so an unchanged payload does not rewrite the object on every
+  current key and has the cache label and the same payload digest, owner UID,
+  fetch key and selection, so an unchanged payload does not rewrite the object on every
   fetch, and an object with a changed signed field or a removed label is
   rewritten.
 - Caches written before this decision carry no MAC and MUST NOT be restored.

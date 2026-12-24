@@ -76,7 +76,7 @@ func TestOMMCache_RestoreRefusesForgery(t *testing.T) {
 	}
 	// Listed here, not taken from ommCacheMACAnnotations, so dropping one there fails this test.
 	signed := []string{ommCacheAnnFetchKey, ommCacheAnnFetchedAt, ommCacheAnnDigest, ommCacheAnnUID,
-		ommCacheAnnCount, ommCacheAnnETag, ommCacheAnnLastModified}
+		ommCacheAnnCount, ommCacheAnnETag, ommCacheAnnLastModified, ommCacheAnnSelection}
 	cases := make([]forgery, 0, 4+len(signed))
 	cases = append(cases,
 		forgery{"no MAC", "refused_unsigned", func(*corev1.ConfigMap) {}},
