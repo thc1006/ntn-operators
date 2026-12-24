@@ -146,7 +146,6 @@ then not round-trip, which §D forbids.
 v1alpha2 adds:
 
 ```go
-// +kubebuilder:validation:Format=duration
 // +kubebuilder:validation:XValidation:rule="duration(self) >= duration('2h') && duration(self) <= duration('24h')",message="refreshInterval must be between 2h and 24h"
 RefreshInterval metav1.Duration `json:"refreshInterval"`
 ```
@@ -168,7 +167,7 @@ For v1alpha2:
 - out-of-range values are rejected at admission;
 - the controller does not clamp;
 - `RefreshIntervalClamped` is not emitted;
-- malformed durations are rejected by schema/CEL compilation/evaluation.
+- malformed durations are rejected by CEL evaluation.
 
 v1alpha1 keeps existing clamp behavior during deprecation.
 

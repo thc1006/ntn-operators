@@ -25,7 +25,7 @@ import (
 // Supports CelesTrak OMM JSON and Space-Track.org OMM JSON formats.
 // +kubebuilder:validation:XValidation:rule="self.type != 'SpaceTrack' || has(self.credentials)",message="SpaceTrack source type requires credentials (spec.source.credentials)"
 // Note: the controller clamps refreshInterval to 2h..24h. Admission only checks
-// that it parses; v1alpha1 keeps accepting values outside the range (ADR 0010).
+// that it parses; v1alpha1 accepts values outside the range (ADR 0010).
 type EphemerisSource struct {
 	// type is the source type. Supported: "CelesTrak", "SpaceTrack".
 	// +kubebuilder:validation:Enum=CelesTrak;SpaceTrack
