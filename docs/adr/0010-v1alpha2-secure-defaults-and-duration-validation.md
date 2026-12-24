@@ -24,8 +24,7 @@ Introduce `v1alpha2` with three intentional breaking improvements:
 1. remote-control transport mode is required and plaintext is never implied by
    omission;
 2. `SatelliteEphemeris.spec.source.refreshInterval` is validated at admission
-   in the supported range because the CRD already represents it as
-   `format: duration` and Kubernetes CEL supports duration conversion and
+   in the supported range: CEL `duration(self)` converts the string for the
    comparison;
 3. the deprecated `SatelliteEphemeris.spec.satellites.constellation` is dropped
    (§A.1) — tracked by #214, which this ADR previously listed without specifying.
@@ -48,16 +47,13 @@ deliberate plaintext from a forgotten block.
 
 ### `refreshInterval`
 
-The Go field is `metav1.Duration` and the generated schema already declares
-`format: duration`. Kubernetes exposes a `format: duration` field to CEL as a
-`duration`, so a field-scoped rule compares it against a duration literal.
-Verified on the K8s 1.36.3 baseline: **both** `self >= duration('2h')` and the
-wrapped `duration(self) >= duration('2h')` compile and enforce the bound. The
-existing duration rules in `ntnslice_types.go` use the explicit `duration(self)`
-form, so v1alpha2 matches that for one consistent style across the API.
+The Go field is `metav1.Duration`, a string in the generated schema. The CRDs
+carry no `format: duration` (#453): under that format the API server accepts
+values such as `1d`, which the manager cannot decode. A field-scoped rule
+converts the string with `duration(self)`, which reads Go's duration syntax, and
+compares it with a duration literal. v1alpha2 keeps the form the v1alpha1 rules
+already use.
 
-The current comment that CEL cannot represent or compare this duration is no
-longer a valid design premise for the chart’s supported Kubernetes baseline.
 v1alpha1 accepts any syntactically valid duration and clamps it at runtime to
 the effective range, emitting `RefreshIntervalClamped`. Changing that behavior
 in place would break clients, so v1alpha2 is the correct boundary.
@@ -365,7 +361,7 @@ conversion and policy complexity.
 - malformed address and ports;
 - malformed duration;
 - `1h59m59s`, `2h`, `24h`, `24h1s`;
-- generated CRD includes `format: duration` and the validation rule.
+- generated CRD includes the validation rule and no `format: duration`.
 
 ### Bounds drift
 

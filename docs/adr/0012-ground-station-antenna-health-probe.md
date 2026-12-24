@@ -85,7 +85,8 @@ spec:
         requireAlignmentCalibration: true
 ```
 
-Durations receive `format: duration` and admission bounds.
+Durations receive admission bounds through CEL `duration(self)`, and no
+`format: duration` (see ADR 0010).
 
 The endpoint must use TLS in production. Destination allow-list, redirect
 refusal, proxy disablement, timeouts and body-size limits apply.
