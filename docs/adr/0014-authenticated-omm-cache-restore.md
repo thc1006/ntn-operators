@@ -10,6 +10,7 @@ superseded_by: []
 implementation:
   - "https://github.com/thc1006/ntn-operators/pull/418"
   - "https://github.com/thc1006/ntn-operators/pull/468"
+  - "https://github.com/thc1006/ntn-operators/pull/469"
 tracking:
   - "https://github.com/thc1006/ntn-operators/issues/410"
 ---
