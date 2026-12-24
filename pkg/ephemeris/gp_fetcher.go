@@ -211,7 +211,7 @@ type GPFetcher interface {
 // re-derive time-dependent data (e.g., pass predictions) even when
 // upstream data has not changed.
 type CelesTrakFetcher struct {
-	// A URL confirmed this recently is answered from memory; zero disables that.
+	// MinDownloadInterval is how long a body is reused; zero disables it.
 	MinDownloadInterval time.Duration
 
 	httpClient *http.Client
