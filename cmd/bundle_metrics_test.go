@@ -86,8 +86,8 @@ func TestBundleMetricsObjects(t *testing.T) {
 	}
 }
 
-// Without honorLabels Prometheus renames the CR's namespace label to exported_namespace, and the
-// alerts read the operator's namespace instead.
+// TestServiceMonitorsHonorLabels guards honorLabels, without which Prometheus renames the CR's
+// namespace label to exported_namespace and the alerts read the operator's.
 func TestServiceMonitorsHonorLabels(t *testing.T) {
 	for _, path := range []string{
 		"../config/prometheus/monitor.yaml",
