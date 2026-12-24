@@ -248,7 +248,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`status.propagatedStates` keeps advancing) is preserved with the `NotModified` status semantics
   intact. `If-Modified-Since` is also sent when only a `Last-Modified` validator is available, so an
   origin that emits no `ETag` can still answer `304`. CelesTrak-only; Space-Track is unaffected.
-  A restored copy that is missing satellites is later downloaded in full (see Fixed).
+  A restored copy that is missing satellites is downloaded in full instead (see Fixed).
 
 ### Security
 
