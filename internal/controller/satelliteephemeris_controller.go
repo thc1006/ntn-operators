@@ -1683,7 +1683,7 @@ func (r *SatelliteEphemerisReconciler) predictPasses(
 	if len(selected) == 0 {
 		// Still True: NTNSlice must go on reading no contact and leave a satellite path.
 		reason = "NoTrackedSatellites"
-		msg += "; no propagatable element set is selected, check spec.satellites.noradIDs and the source"
+		msg += "; no near-Earth element set is selected, check spec.satellites.noradIDs and the source"
 	}
 	changed := meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
 		Type:               ntnv1alpha1.ConditionPassesPredicted,

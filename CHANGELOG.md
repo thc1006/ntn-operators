@@ -538,8 +538,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
-- **Zero passes with no satellite to predict now says why.** When the source had no propagatable
-  element set, or `spec.satellites.noradIDs` matched none, `PassesPredicted` read like a normal
+- **Zero passes with no satellite to predict now says why.** When the source had no near-Earth
+  element set, or `spec.satellites.noradIDs` selected none, `PassesPredicted` read like a normal
   result. Its reason is now `NoTrackedSatellites`. It stays True, so NTNSlice behaves as before.
 - **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
   or a failed login was sent again each time a station's health check woke the object. It is now
