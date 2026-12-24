@@ -500,20 +500,20 @@ spec:
                     type: object
                   satSwitchWithResync:
                     description: |-
-                      satSwitchWithResync provides satellite switch handover hints to UEs during
-                      satellite-to-satellite transitions. 3GPP Release 18 SIB19 field.
+                      satSwitchWithResync is a satellite-to-satellite switch (3GPP Release 18 SIB19).
+                      The operator does not send it to the gNB: see the SatSwitchDelivered condition and #473.
                     properties:
                       epochUnixMs:
                         description: |-
                           epochUnixMs is the reference epoch for the target assistance info, in Unix
-                          milliseconds. 0 omits the field. Unlike the serving-cell epoch, OCUDU does
-                          not require the sat-switch epoch to be in the future.
+                          milliseconds. 0 means unset. Unlike the serving-cell epoch, OCUDU does not
+                          require the sat-switch epoch to be in the future.
                         format: int64
                         type: integer
                       gatewayLocation:
                         description: |-
                           gatewayLocation is the target satellite's NTN gateway (feeder) location,
-                          emitted as OCUDU's ntn_gateway_location geodetic coordinates.
+                          which OCUDU calls ntn_gateway_location.
                         properties:
                           altitude:
                             description: altitude in metres above sea level. Required
@@ -660,15 +660,8 @@ spec:
                               MAC feedback stays time-aligned with the satellite round-trip; distinct from
                               cellSpecificKoffset (PUSCH/PDSCH offset).
 
-                              This is the ONLY OCUDU surface that accepts k_mac (issue #52): the runtime
-                              ntn_config_update command's sat_switch_with_resync.ntn_cfg. k_mac is NOT in
-                              OCUDU's bootstrap YAML on any cell (serving, neighbor, or satswitch), so the
-                              serving-cell static config remains 7/8 on the ntn_config field set by design.
-
-                              The 1..512 bound here is LOAD-BEARING: OCUDU's runtime update path does not
-                              range-check k_mac (verified against a live gNB — it accepts out-of-range
-                              values that would then violate the ASN.1 kmac-r17 constraint), so this CRD
-                              validation is the only guard keeping a 3GPP-invalid k_mac off the wire.
+                              The operator does not send it (#52, #473). The CRD enforces 1..512 because
+                              OCUDU 26.10's runtime update does not.
                             maximum: 512
                             minimum: 1
                             type: integer
@@ -696,11 +689,8 @@ spec:
                             - 900
                             type: integer
                           taInfo:
-                            description: |-
-                              taInfo provides the target satellite's timing-advance parameters. The
-                              runtime ntn_cfg accepts only ta_common / ta_common_drift /
-                              ta_common_drift_variant — NOT ta_common_offset (that key is YAML-only), so
-                              taInfo.taCommonOffset is ignored when pushed here.
+                            description: taInfo provides the target satellite's timing-advance
+                              parameters.
                             properties:
                               taCommon:
                                 description: |-
@@ -761,7 +751,7 @@ spec:
                       tServiceStartUnixMs:
                         description: |-
                           tServiceStartUnixMs is when the target satellite starts serving, in Unix
-                          milliseconds. 0 omits the field.
+                          milliseconds. 0 means unset.
                         format: int64
                         type: integer
                     required:
@@ -1049,13 +1039,6 @@ spec:
               configMapRef:
                 description: configMapRef is the name of the ConfigMap containing
                   the generated config.
-                type: string
-              lastPushedSatSwitchDigest:
-                description: |-
-                  lastPushedSatSwitchDigest is the content digest of the sat_switch_with_resync last delivered
-                  to the gNB by the runtime push. The switch is re-attached to a runtime update only when this
-                  changes, so a (possibly non-idempotent) MAC/RRC-resync command is not re-sent on every
-                  ephemeris heartbeat (issue #207). Empty when no switch has been sent.
                 type: string
             type: object
         required:

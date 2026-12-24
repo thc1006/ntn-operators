@@ -669,9 +669,9 @@ var _ = Describe("NTNCellConfig Controller", func() {
 		It("emits SatSwitchIgnored once per spec even while the push keeps failing", func() {
 			createReferencedEphemeris()
 			kmac := 200
-			// ConfigMap bootstrap path (no remoteControl+cellID) with a satSwitch that
-			// cannot be delivered there, and a provider whose push always fails so the
-			// reconcile re-enters the not-up-to-date path every requeue.
+			// ConfigMap bootstrap path (no remoteControl+cellID) with a satSwitch set,
+			// and a provider whose push always fails so the reconcile re-enters the
+			// not-up-to-date path every requeue.
 			cr := &ntnv1alpha1.NTNCellConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: cellName, Namespace: namespace},
 				Spec: ntnv1alpha1.NTNCellConfigSpec{
@@ -715,6 +715,11 @@ var _ = Describe("NTNCellConfig Controller", func() {
 				}
 			}
 			Expect(satSwitch).To(Equal(1), "SatSwitchIgnored must fire once per spec, not on every push-failure requeue")
+
+			updated := &ntnv1alpha1.NTNCellConfig{}
+			Expect(k8sClient.Get(context.Background(), cellNN, updated)).To(Succeed())
+			Expect(meta.IsStatusConditionFalse(updated.Status.Conditions,
+				ntnv1alpha1.ConditionSatSwitchDelivered)).To(BeTrue())
 			Expect(pushFailed).To(Equal(1), "EphemerisPushFailed must be episode-gated across the failing requeues")
 		})
 

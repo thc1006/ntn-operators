@@ -535,11 +535,7 @@ func TestGenerateConfig_MovingRefLocation(t *testing.T) {
 }
 
 func TestGenerateConfig_SatSwitchWithResync(t *testing.T) {
-	// satSwitchWithResync is a RUNTIME-only feature: it must NEVER appear in the
-	// static YAML. It is delivered via the ntn_config_update remote command (the
-	// only OCUDU surface carrying its k_mac field). Setting it must be a no-op for
-	// the static emitter, not a parse-breaker (emitting it would inject unknown
-	// keys and fail the whole config parse — verified by booting the gNB).
+	// The static YAML must not carry the switch: see the configTemplate note.
 	kmac := 300
 	spec := &ntnv1alpha1.NTNCellConfigSpec{
 		NTN: ntnv1alpha1.NTNParams{

@@ -255,8 +255,8 @@ type NTNParams struct {
 	// +optional
 	MovingRefLocation *MovingRefLocation `json:"movingRefLocation,omitempty"`
 
-	// satSwitchWithResync provides satellite switch handover hints to UEs during
-	// satellite-to-satellite transitions. 3GPP Release 18 SIB19 field.
+	// satSwitchWithResync is a satellite-to-satellite switch (3GPP Release 18 SIB19).
+	// The operator does not send it to the gNB: see the SatSwitchDelivered condition and #473.
 	// +optional
 	SatSwitchWithResync *SatSwitchWithResync `json:"satSwitchWithResync,omitempty"`
 
@@ -424,34 +424,28 @@ type NTNPolarization struct {
 
 // SatSwitchWithResync describes a scheduled satellite-to-satellite switch
 // (3GPP Release 18 SIB19 sat-SwitchWithReSync), mirroring OCUDU's
-// sat_switch_with_resync_t. It carries the NEXT satellite's assistance info so
-// the cell can pre-announce the switch before the serving satellite leaves
-// coverage.
+// sat_switch_with_resync_t. It carries the NEXT satellite's assistance info.
 //
-// Delivery is RUNTIME-ONLY: the operator pushes it via OCUDU's ntn_config_update
-// remote command as the per-cell `sat_switch_with_resync` block. That is the one
-// OCUDU surface that accepts k_mac (issue #52) — OCUDU's bootstrap YAML exposes
-// no k_mac handle on any cell, so this field is never emitted into the static
-// ConfigMap (a boot-time "next satellite" would also be meaningless, the switch
-// target is inherently dynamic). Requires spec.provider.remoteControl +
-// spec.cellID; without them the field is inert.
+// The operator does not send it. With the boot config the operator generates,
+// OCUDU 26.10 gives a pushed target the serving satellite's index and, with
+// epochUnixMs set, queues the target's ephemeris for that satellite. Delivery
+// would need a switch entry in the boot config and the block on every push,
+// which the operator does not implement (#473).
 //
-// This is the switch MECHANISM only. Deciding WHEN to switch (autonomous
-// multi-satellite failover) is issue #49 and remains out of scope here — the
-// operator pushes whatever switch the spec declares.
+// Deciding when to switch (autonomous multi-satellite failover) is issue #49.
 type SatSwitchWithResync struct {
 	// ntnConfig is the target satellite's NTN configuration after the switch.
 	// Required: OCUDU rejects a sat_switch_with_resync that has no ntn_cfg.
 	NTNConfig SatSwitchNTNConfig `json:"ntnConfig"`
 
 	// epochUnixMs is the reference epoch for the target assistance info, in Unix
-	// milliseconds. 0 omits the field. Unlike the serving-cell epoch, OCUDU does
-	// not require the sat-switch epoch to be in the future.
+	// milliseconds. 0 means unset. Unlike the serving-cell epoch, OCUDU does not
+	// require the sat-switch epoch to be in the future.
 	// +optional
 	EpochUnixMs int64 `json:"epochUnixMs,omitempty"`
 
 	// tServiceStartUnixMs is when the target satellite starts serving, in Unix
-	// milliseconds. 0 omits the field.
+	// milliseconds. 0 means unset.
 	// +optional
 	TServiceStartUnixMs int64 `json:"tServiceStartUnixMs,omitempty"`
 
@@ -463,7 +457,7 @@ type SatSwitchWithResync struct {
 	SSBTimeOffsetSubframes int `json:"ssbTimeOffsetSubframes,omitempty"`
 
 	// gatewayLocation is the target satellite's NTN gateway (feeder) location,
-	// emitted as OCUDU's ntn_gateway_location geodetic coordinates.
+	// which OCUDU calls ntn_gateway_location.
 	// +optional
 	GatewayLocation *NTNGatewayLocation `json:"gatewayLocation,omitempty"`
 }
@@ -491,15 +485,8 @@ type SatSwitchNTNConfig struct {
 	// MAC feedback stays time-aligned with the satellite round-trip; distinct from
 	// cellSpecificKoffset (PUSCH/PDSCH offset).
 	//
-	// This is the ONLY OCUDU surface that accepts k_mac (issue #52): the runtime
-	// ntn_config_update command's sat_switch_with_resync.ntn_cfg. k_mac is NOT in
-	// OCUDU's bootstrap YAML on any cell (serving, neighbor, or satswitch), so the
-	// serving-cell static config remains 7/8 on the ntn_config field set by design.
-	//
-	// The 1..512 bound here is LOAD-BEARING: OCUDU's runtime update path does not
-	// range-check k_mac (verified against a live gNB — it accepts out-of-range
-	// values that would then violate the ASN.1 kmac-r17 constraint), so this CRD
-	// validation is the only guard keeping a 3GPP-invalid k_mac off the wire.
+	// The operator does not send it (#52, #473). The CRD enforces 1..512 because
+	// OCUDU 26.10's runtime update does not.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=512
 	// +optional
@@ -520,10 +507,7 @@ type SatSwitchNTNConfig struct {
 	// +optional
 	NTNUlSyncValidityDur *int `json:"ntnUlSyncValidityDur,omitempty"`
 
-	// taInfo provides the target satellite's timing-advance parameters. The
-	// runtime ntn_cfg accepts only ta_common / ta_common_drift /
-	// ta_common_drift_variant — NOT ta_common_offset (that key is YAML-only), so
-	// taInfo.taCommonOffset is ignored when pushed here.
+	// taInfo provides the target satellite's timing-advance parameters.
 	// +optional
 	TAInfo *TAInfo `json:"taInfo,omitempty"`
 
@@ -713,13 +697,6 @@ type NTNCellConfigStatus struct {
 	// +optional
 	ConfigMapRef string `json:"configMapRef,omitempty"`
 
-	// lastPushedSatSwitchDigest is the content digest of the sat_switch_with_resync last delivered
-	// to the gNB by the runtime push. The switch is re-attached to a runtime update only when this
-	// changes, so a (possibly non-idempotent) MAC/RRC-resync command is not re-sent on every
-	// ephemeris heartbeat (issue #207). Empty when no switch has been sent.
-	// +optional
-	LastPushedSatSwitchDigest string `json:"lastPushedSatSwitchDigest,omitempty"`
-
 	// conditions represent the current state of the resource.
 	// +listType=map
 	// +listMapKey=type
@@ -732,6 +709,8 @@ const (
 	ConditionConfigApplied   = "ConfigApplied"
 	ConditionConfigValid     = "ConfigValid"
 	ConditionEphemerisPushed = "EphemerisPushed"
+	// ConditionSatSwitchDelivered is False while a satellite switch is configured: none is sent (#473).
+	ConditionSatSwitchDelivered = "SatSwitchDelivered"
 	// ConditionSIB19CadenceSane is an advisory condition: False when the SIB19 broadcast period
 	// (siPeriod) is not comfortably shorter than ntn-UlSyncValidityDur, so a UE cannot reliably re-acquire a
 	// fresh SIB19 within the UL-sync validity window and would lose UL sync (#228 G4). It is set ONLY for a
