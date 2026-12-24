@@ -154,7 +154,8 @@ func ommDigest(b []byte) string {
 
 // persistOMMCache best-effort writes the last-good tracked OMMs to the owner-ref'd ConfigMap.
 // Failures are logged and swallowed (persistence is a restart enhancement, not the live path);
-// identical payloads no-op so the ~2 h fetch cadence does not churn resourceVersion (#204-G3).
+// unchanged payloads no-op so the ~2 h fetch cadence does not churn resourceVersion (#204-G3),
+// except to date a capped one.
 func (r *SatelliteEphemerisReconciler) persistOMMCache(
 	ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, result ephemeris.GPFetchResult, fetchKey string,
 ) {
@@ -212,7 +213,7 @@ func (r *SatelliteEphemerisReconciler) persistOMMCache(
 			cm.Annotations[ommCacheAnnDigest] == digest &&
 			cm.Annotations[ommCacheAnnUID] == string(eph.UID) && cm.Annotations[ommCacheAnnFetchKey] == fetchKey &&
 			cm.Annotations[ommCacheAnnSelection] == selection && !redateCapped(selection, cm, result.FetchedAt) {
-			return // unchanged and intact; fetched-at stays at the first fetch of this payload
+			return // unchanged and intact; an uncapped payload keeps its first fetched-at
 		}
 		stampOMMCache(cm, eph, fetchKey, digest, selection, len(omms), string(data), result.FetchedAt, result.ETag, result.LastModified, macKey)
 		_ = controllerutil.SetControllerReference(eph, cm, r.Scheme) // adopt for GC if pre-existing

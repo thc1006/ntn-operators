@@ -538,11 +538,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates
   crossing times in the start time's zone. A manager whose zone has daylight saving time lost passes
   or reported them an hour late that day. Prediction now runs in UTC.
-- **A restored OMM cache no longer stands in for the whole feed beyond 2 hours.** The durable cache
-  stores at most 128 of the selected satellites, and after a restart it was served as complete, so
-  the others, or a satellite newly added to `noradIDs`, stayed missing until the source sent new
-  data. The cache now records what it holds, and the feed is downloaded in full once such a copy is
-  2 hours old.
+- **A restart no longer leaves satellites missing until the source sends new data.** The durable
+  cache stores at most 128 of the selected satellites, and after a restart it was served as
+  complete, leaving out the others or a satellite newly added to `noradIDs`. The cache now records
+  what it holds, and the feed is downloaded in full once a copy missing satellites is 2 hours old.
+  It is still served if that download fails.
 - **A refused first fetch is no longer repeated on every reconcile.** With no cached data, a 403
   or a failed login was sent again each time a station's health check woke the object. It is now
   held for the refresh interval, or 15 minutes after a failed login.
