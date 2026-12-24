@@ -241,8 +241,8 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// The floor honours the GP source's rate-limit etiquette; the ceiling bounds how
 	// stale the element set may get — an unbounded refreshInterval (e.g. 720h) would
 	// re-propagate a 30-day-old element set as if fresh, and LEO SGP4 error grows
-	// ~1–3 km/day from the element epoch (findings.md I-17). metav1.Duration
-	// serialises as a string, so both bounds are enforced here rather than via CEL.
+	// 1 to 3 km a day from the element epoch (findings.md I-17). v1alpha1 admission has
+	// no bounds, so both are enforced here (ADR 0010).
 	effectiveInterval, clampWarning := r.clampRefreshInterval(ctx, eph)
 	now := r.now()
 

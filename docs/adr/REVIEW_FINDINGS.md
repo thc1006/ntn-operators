@@ -9,6 +9,7 @@
    v1alpha2, required mode, explicit plaintext, phased conversion and migration.
 4. **Duration premise** — ADR 0010 recognizes the existing
    `format: duration` schema and moves the 2h–24h rule to CEL for v1alpha2.
+   #453 has since removed the format.
 5. **Antenna false readiness** — ADR 0012 forbids node existence from proving
    antenna readiness and defines an evidence-backed agent contract.
 6. **OMM cache name collision** — ADR 0007 replaces pure truncation with a
