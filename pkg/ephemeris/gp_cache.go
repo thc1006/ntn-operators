@@ -18,6 +18,7 @@ package ephemeris
 
 import (
 	"sync"
+	"time"
 
 	"github.com/akhenakh/sgp4"
 )
@@ -34,6 +35,7 @@ const (
 type gpCacheEntry struct {
 	etag, lastModified string
 	omms               []sgp4.OMM
+	confirmed          time.Time // when the source last sent this body or a 304 for it
 	used               uint64
 }
 
