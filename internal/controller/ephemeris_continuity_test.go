@@ -176,6 +176,11 @@ func TestFetchRetryDelay_PerErrorClass(t *testing.T) {
 	if classifyFetchErrClass(invalid) == fetchErrTransient {
 		t.Error("an invalid source URL must not be classed as transient")
 	}
+	unusable := fmt.Errorf("reading OMM JSON: %w", ephemeris.ErrUnusableAnswer)
+	if first, next := fetchRetryDelay(unusable, interval, 1), fetchRetryDelay(unusable, interval, 2); first !=
+		serverErrorBackoff || next != minRefreshInterval {
+		t.Errorf("unusable-answer fetch delays = %s, %s, want %s, %s", first, next, serverErrorBackoff, minRefreshInterval)
+	}
 	// Transient ramps 1m, 2m, 4m … and is capped at the interval.
 	if got := fetchRetryDelay(errors.New("boom"), interval, 1); got != time.Minute {
 		t.Errorf("first transient fetch delay = %s, want 1m", got)
@@ -228,6 +233,13 @@ func TestHoldFetch_CountsOneEpisode(t *testing.T) {
 	hold(&ephemeris.HTTPStatusError{StatusCode: 404}, interval)
 	hold(transient, time.Minute)
 	hold(unavailable, serverErrorBackoff)
+	eph.Generation = 3
+	hold(ephemeris.ErrUnusableAnswer, serverErrorBackoff)
+	// Not capped at maxColdFetchBackoff, unlike a transient failure.
+	hold(ephemeris.ErrUnusableAnswer, minRefreshInterval)
+	// The two share one count, so alternating them does not start over.
+	hold(transient, 4*time.Minute)
+	hold(ephemeris.ErrUnusableAnswer, minRefreshInterval)
 }
 
 // TestReconcile_ExpiredCache_MissingSecret_KeepsPropagating is the REAL credential-outage

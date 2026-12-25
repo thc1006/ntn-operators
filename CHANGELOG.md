@@ -518,6 +518,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **After a source answers with text or an object instead of a JSON array, or goes over a decode
+  limit, the next request waits 15 minutes.** It waits 2 h if the fetch before it got such an answer
+  too, or failed with a network error, a 5xx or a cut or empty body. Such an answer was retried like
+  a network error: an object with no cached data asked every 15 minutes, 96 times a day, for as long
+  as the source kept sending an error page or a text message.
 - **Metrics and alerts now carry the object's namespace.** The ServiceMonitors did not set
   `honorLabels`, so Prometheus moved each metric's `namespace` label to `exported_namespace` and put
   the operator's namespace in its place. Alerts named the wrong namespace, and a successful cache
