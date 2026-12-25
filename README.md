@@ -174,6 +174,23 @@ kubectl get ntnslices
 # enterprise-resilient-slice   acme-corp   terrestrial   0           5m
 ```
 
+### Verify the release image
+
+The release workflow signs the image with cosign (keyless) and attaches an SPDX SBOM
+attestation to the multi-arch image. The SBOM describes the linux/amd64 image only.
+`TAG` is a release's git tag, `v0.4.0-rc.1` or later. These commands were checked with
+cosign 2.6.6 and 3.1.7:
+
+```bash
+TAG=v0.7.0
+IMAGE=ghcr.io/thc1006/ntn-operators:$TAG
+ID=https://github.com/thc1006/ntn-operators/.github/workflows/release.yml@refs/tags/$TAG
+ISSUER=https://token.actions.githubusercontent.com
+
+cosign verify "$IMAGE" --certificate-identity "$ID" --certificate-oidc-issuer "$ISSUER"
+cosign verify-attestation --type spdxjson "$IMAGE" --certificate-identity "$ID" --certificate-oidc-issuer "$ISSUER" >/dev/null
+```
+
 ## Examples
 
 ### SatelliteEphemeris (CelesTrak)
