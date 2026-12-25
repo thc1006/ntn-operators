@@ -26,12 +26,14 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -425,6 +427,66 @@ func TestPushEphemerisUpdateIfNeeded_SecretFixRecovers(t *testing.T) {
 	if err != nil || !pushed || mock.RuntimeCalls != 1 {
 		t.Fatalf("push 2 (post-Secret-fix) must recover with a successful push; got pushed=%v err=%v calls=%d",
 			pushed, err, mock.RuntimeCalls)
+	}
+}
+
+// A revoked opt-in is not re-read while the push dedups; the next epoch sees it (#298).
+func TestPushEphemerisUpdateIfNeeded_RevokedCredentialStopsNextEpoch(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := ntnv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	certPEM, _ := selfSignedPEM(t)
+	eph := ephWithPropagatedState(time.Now().Add(time.Hour).UnixMilli())
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "cred", Namespace: eph.Namespace,
+			Labels: map[string]string{remoteControlCredentialLabel: "true"}},
+		Data: map[string][]byte{"ca.crt": certPEM},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(eph, secret).Build()
+	// As in the manager, the Secret is read only through APIReader.
+	cached := interceptor.NewClient(c, interceptor.Funcs{Get: func(ctx context.Context, w client.WithWatch,
+		key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*corev1.Secret); ok {
+			return errors.New("Secret read through the cache")
+		}
+		return w.Get(ctx, key, obj, opts...)
+	}})
+	r := &NTNCellConfigReconciler{Client: cached, APIReader: c}
+	cc := ccWithRemoteControl()
+	cc.Spec.Provider.RemoteControl.TLS = &ntnv1alpha1.RemoteControlTLS{Mode: "tls", SecretName: "cred"}
+
+	mock := &provider.MockProvider{}
+	pushed, marker, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
+	if err != nil || !pushed {
+		t.Fatalf("first push: pushed=%v err=%v", pushed, err)
+	}
+	meta.SetStatusCondition(&cc.Status.Conditions, metav1.Condition{
+		Type: ntnv1alpha1.ConditionEphemerisPushed, Status: metav1.ConditionTrue, Reason: "Pushed",
+		Message: marker, ObservedGeneration: cc.Generation,
+	})
+
+	secret.Labels = nil
+	if err := c.Update(context.Background(), secret); err != nil {
+		t.Fatalf("remove the label: %v", err)
+	}
+	if pushed, _, err := r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock); err != nil || pushed {
+		t.Fatalf("same marker: pushed=%v err=%v, want no push", pushed, err)
+	}
+
+	eph.Status.PropagatedStates[0].EpochUnixMs += time.Minute.Milliseconds()
+	if err := c.Update(context.Background(), eph); err != nil {
+		t.Fatalf("new epoch: %v", err)
+	}
+	_, _, err = r.pushEphemerisUpdateIfNeeded(context.Background(), cc, &cc.Spec, mock)
+	if err == nil || ephemerisPushConditionReason(err) != ephemerisReasonRemoteControlCredential {
+		t.Fatalf("new epoch: want RemoteControlCredentialUnavailable, got %v", err)
+	}
+	if mock.RuntimeCalls != 1 {
+		t.Errorf("provider called %d times, want only the push before the revocation", mock.RuntimeCalls)
 	}
 }
 
