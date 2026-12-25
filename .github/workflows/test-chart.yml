@@ -20,6 +20,7 @@ on:
       - 'api/**'
       - 'test/e2e/**'
       - 'hack/verify_ha_topology*.py'
+      - 'hack/verify_credential_ref_policy.sh'
       - 'Dockerfile'
       - '.ko.yaml'
       - '.dockerignore'
@@ -45,6 +46,7 @@ on:
       - 'api/**'
       - 'test/e2e/**'
       - 'hack/verify_ha_topology*.py'
+      - 'hack/verify_credential_ref_policy.sh'
       - 'Dockerfile'
       - '.ko.yaml'
       - '.dockerignore'
@@ -307,6 +309,9 @@ jobs:
           echo "deployed manager container image: $img"
           [ "$img" = "controller:latest" ] \
             || { echo "FAIL: manager container image is '$img', not the built controller:latest (stale-code risk)"; exit 1; }
+
+      - name: Verify the credential-ref policy as a user without Secret access (#251)
+        run: ./hack/verify_credential_ref_policy.sh
 
       # #230 items 2-5: exercise the active-passive HA behaviours against the just-deployed 2-replica
       # release — graceful failover (leader delete → standby acquires lease → new leader reconciles),
