@@ -830,7 +830,8 @@ func failoverReadyCondition(contact contactEval) metav1.Condition {
 		c.Message = "Satellite availability unknown: transient SatelliteEphemeris read error; holding current path"
 		if contact.reason == reasonPredictionUnavailable {
 			c.Message = "Satellite availability unknown: the referenced SatelliteEphemeris has no current pass " +
-				"prediction (PassesPredicted is not True); holding current path"
+				"prediction (PassesPredicted is not True, or the windows predate a source or NORAD ID edit); " +
+				"holding current path"
 		}
 	case contact.available:
 		// Contact OPPORTUNITY, not delivered slice service: a fresh deliverable member is overhead
@@ -906,8 +907,13 @@ func (r *NTNSliceReconciler) checkSatelliteAvailability(
 	// or a no-OMM failure), or False (PredictionFailed) — pass availability is UNKNOWN, so hold the
 	// current path instead of reading possibly-stale or empty windows as a real end-of-pass. This
 	// completes the SatelliteEphemeris(producer) -> NTNSlice(consumer) pass-status contract (ADR 0006 /
-	// #234): the producer leaves PassesPredicted=True only while NextPassWindows reflects the live inputs.
+	// #234).
 	if !meta.IsStatusConditionTrue(eph.Status.Conditions, ntnv1alpha1.ConditionPassesPredicted) {
+		return contactEval{reason: reasonPredictionUnavailable}
+	}
+	// PassesPredicted stays True between a source or selector edit and the producer's next
+	// reconcile. An empty hash comes from an older version or an older CRD.
+	if h := eph.Status.PropagatedStatesInputHash; h != "" && h != propagationInputHash(eph.Spec) {
 		return contactEval{reason: reasonPredictionUnavailable}
 	}
 

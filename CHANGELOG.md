@@ -367,7 +367,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | dangling `spec.satellitePath.ephemerisRef` | `False/SatelliteUnavailable` | `False/EphemerisRefNotFound` |
   | no member overhead | `False/SatelliteUnavailable` | `False/NoActiveContact` |
   | member overhead but its element set is past the delivery freshness bound | `False/SatelliteUnavailable` | `False/AllCandidatesStale` |
-  | producer's pass prediction is not current (`PassesPredicted` ≠ True) | `Unknown/SatelliteReadFailed` | `Unknown/PredictionUnavailable` |
+  | producer's pass prediction is not current (`PassesPredicted` ≠ True, or its windows predate a source or NORAD ID edit) | `Unknown/SatelliteReadFailed` | `Unknown/PredictionUnavailable` |
   | transient `SatelliteEphemeris` read error | `Unknown/SatelliteReadFailed` | unchanged |
 
   These need different operator responses and only one of them — staleness — self-heals on the next
@@ -559,6 +559,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was refused for propagation and still used for pass windows, and one centuries away left the
   satellite standing still. Epochs before 1957 are skipped for passes too. With nothing left, the
   prediction reports failure instead of no contact.
+- **NTNSlice holds its path after a source or satellite selector edit until the windows are
+  recomputed.** It read `PassesPredicted=True` over windows of the old satellites.
 - **A long error no longer drops its event.** The API server refuses an event note over 1024
   bytes, so a long gNB or source error left no Warning event at all. Notes are now cut to fit.
 - **Pass windows no longer move by an hour around a DST fall-back.** The SGP4 library truncates

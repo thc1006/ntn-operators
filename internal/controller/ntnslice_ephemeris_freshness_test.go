@@ -230,3 +230,25 @@ func TestReconcile_SwitchesBackFromStaleSatellite(t *testing.T) {
 		t.Fatalf("FailoverReady must be AllCandidatesStale citing staleness, got %+v", cond)
 	}
 }
+
+// Windows computed for another selector must not drive failover.
+func TestCheckSatelliteAvailability_EditedSelectorIsNotPredicted(t *testing.T) {
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	eph := candidateEph([]ntnv1alpha1.PassWindow{{Satellite: "A", NoradID: 25544, GroundStation: "gs",
+		AOS: metav1.Time{Time: now.Add(-time.Minute)}, LOS: metav1.Time{Time: now.Add(time.Hour)}}}, nil)
+	eph.Spec.Satellites = &ntnv1alpha1.SatelliteSelector{NoradIDs: []int{25544}}
+	eph.Status.PropagatedStatesInputHash = propagationInputHash(eph.Spec)
+
+	check := func() contactEval {
+		cli := fake.NewClientBuilder().WithScheme(makeScheme(t)).WithObjects(eph.DeepCopy()).Build()
+		r := &NTNSliceReconciler{Client: cli}
+		return r.checkSatelliteAvailability(context.Background(), candidateSlice(), now)
+	}
+	if ev := check(); !ev.available {
+		t.Fatalf("matching hash: %+v, want available", ev)
+	}
+	eph.Spec.Satellites.NoradIDs = []int{40000}
+	if ev := check(); ev.known || ev.candidate != nil || ev.reason != reasonPredictionUnavailable {
+		t.Fatalf("edited selector: %+v, want unknown with %s", ev, reasonPredictionUnavailable)
+	}
+}
