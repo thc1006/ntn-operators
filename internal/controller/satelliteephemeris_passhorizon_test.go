@@ -11,8 +11,17 @@ You may obtain a copy of the License at
 package controller
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/akhenakh/sgp4"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	ntnv1alpha1 "github.com/thc1006/ntn-operators/api/v1alpha1"
+	"github.com/thc1006/ntn-operators/pkg/ephemeris"
 )
 
 // TestEffectivePassHorizon pins #233: the pass-prediction horizon defaults when unset (0), is
@@ -51,5 +60,47 @@ func TestEffectivePassHorizon(t *testing.T) {
 					c.raw, got, clamped, c.want, c.wantClamped)
 			}
 		})
+	}
+}
+
+// TestHandlePassPrediction_SweepsNoFurtherThanTheMaximumHorizon checks that the sweep uses
+// the clamped horizon; TestEffectivePassHorizon covers only the clamp (#233).
+func TestHandlePassPrediction_SweepsNoFurtherThanTheMaximumHorizon(t *testing.T) {
+	gs := &ntnv1alpha1.GroundStationLifecycle{
+		ObjectMeta: metav1.ObjectMeta{Name: "gs-taipei", Namespace: "default"},
+		Spec: ntnv1alpha1.GroundStationLifecycleSpec{
+			Deployment: ntnv1alpha1.DeploymentSpec{Location: ntnv1alpha1.GeoLocation{Lat: "25.0330", Lon: "121.5654"}},
+		},
+	}
+	eph := &ntnv1alpha1.SatelliteEphemeris{
+		ObjectMeta: metav1.ObjectMeta{Name: "e", Namespace: "default"},
+		Spec: ntnv1alpha1.SatelliteEphemerisSpec{
+			Source: ntnv1alpha1.EphemerisSource{Type: "CelesTrak", URL: "https://celestrak.org/x"},
+			PassPrediction: &ntnv1alpha1.PassPredictionSpec{
+				GroundStations: []string{gs.Name}, MinElevation: "10",
+				Horizon: metav1.Duration{Duration: 30 * 24 * time.Hour},
+			},
+		},
+	}
+	sch := makeScheme(t)
+	r := &SatelliteEphemerisReconciler{
+		Client: fake.NewClientBuilder().WithScheme(sch).WithObjects(gs).Build(),
+		Scheme: sch, Recorder: events.NewFakeRecorder(10),
+	}
+	now := time.Now()
+	if _, _, err := r.handlePassPrediction(context.Background(), eph,
+		ephemeris.GPFetchResult{OMMs: []sgp4.OMM{issOMMForTest()}}, now); err != nil {
+		t.Fatalf("predict: %v", err)
+	}
+
+	var latest time.Time
+	for _, w := range eph.Status.NextPassWindows {
+		if w.AOS.After(latest) {
+			latest = w.AOS.Time
+		}
+	}
+	// A week of ISS passes is well under MaxPassWindows, so the latest one marks the sweep's end.
+	if latest.Before(now.Add(maxPassHorizon-24*time.Hour)) || latest.After(now.Add(maxPassHorizon)) {
+		t.Errorf("latest window starts %s after now, want in the last day of %s", latest.Sub(now), maxPassHorizon)
 	}
 }
