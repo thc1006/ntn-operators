@@ -115,9 +115,9 @@ in a later version bump: the field lives on `SatelliteEphemeris`, the same CRD a
 migration. Dropping one inert field is not worth a second version.
 
 It is specifiable precisely **because the field is inert**: `Constellation` is
-declared in `api/v1alpha1` and read by no controller, provider or test. Nothing
-selects on it; the documented replacements are `source.url` (`GROUP=`) and
-`spec.satellites.noradIDs`. So retirement is a **data**-preservation problem, not
+declared in `api/v1alpha1` and selects nothing. The controller reads it only to
+raise `DeprecatedFieldInUse` (#214); the documented replacements are `source.url`
+(`GROUP=`) and `spec.satellites.noradIDs`. So retirement is a **data**-preservation problem, not
 a behaviour-preservation one, and the field's own godoc already commits to the
 contract:
 

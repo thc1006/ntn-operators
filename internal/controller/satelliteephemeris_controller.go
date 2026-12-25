@@ -143,13 +143,14 @@ func (r *SatelliteEphemerisReconciler) now() time.Time {
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// clampWarn is a deferred RefreshIntervalClamped Warning. clampRefreshInterval returns
-// one (non-empty ONLY for a new clamp episode); persistEphStatus emits it exactly once,
-// AFTER a Status().Update persists the condition, so the Warning can never fire before
-// its condition is durable. A zero value (empty reason) means "nothing to emit".
+// clampWarn holds the Warnings that persistEphStatus emits after a status write, so none
+// fires before its condition is stored. The zero value emits nothing.
 type clampWarn struct {
 	reason string
 	msg    string
+
+	// deprecation is the message of a DeprecatedFieldInUse Warning, empty when none is due.
+	deprecation string
 }
 
 // clampRefreshInterval clamps spec.source.refreshInterval into [minRefreshInterval,
@@ -213,21 +214,52 @@ func (r *SatelliteEphemerisReconciler) clampRefreshInterval(ctx context.Context,
 	return effectiveInterval, clampWarn{}
 }
 
-// persistEphStatus writes eph's status and, only after a SUCCESSFUL write, emits any
-// deferred clamp Warning exactly once (clearing it so a second status write on the same
+// persistEphStatus writes eph's status and, only after a SUCCESSFUL write, emits the deferred
+// Warnings exactly once (clearing them so a second status write on the same
 // reconcile does not re-emit). EVERY status-write path in this controller routes through
-// this, so the RefreshIntervalClamped Warning is strictly emit-after-persist (#311). A
-// nil clamp is allowed for callers with nothing to defer.
+// this, so each Warning is strictly emit-after-persist (#311). A nil clamp is allowed
+// for callers with nothing to defer.
 func (r *SatelliteEphemerisReconciler) persistEphStatus(ctx context.Context, eph *ntnv1alpha1.SatelliteEphemeris, clamp *clampWarn) error {
 	capMessages(eph.Status.Conditions)
 	if err := r.Status().Update(ctx, eph); err != nil {
 		return err
 	}
-	if clamp != nil && clamp.reason != "" && r.Recorder != nil {
-		r.Recorder.Eventf(eph, nil, corev1.EventTypeWarning, "RefreshIntervalClamped", clamp.reason, "%s", clamp.msg)
+	if clamp != nil && r.Recorder != nil {
+		if clamp.reason != "" {
+			r.Recorder.Eventf(eph, nil, corev1.EventTypeWarning, "RefreshIntervalClamped", clamp.reason, "%s", clamp.msg)
+		}
+		if clamp.deprecation != "" {
+			r.Recorder.Eventf(eph, nil, corev1.EventTypeWarning, ntnv1alpha1.ConditionDeprecatedFieldInUse,
+				reasonConstellationSet, "%s", clamp.deprecation)
+		}
 		*clamp = clampWarn{}
 	}
 	return nil
+}
+
+const reasonConstellationSet = "ConstellationSet"
+
+// noteDeprecatedFields keeps DeprecatedFieldInUse in step with the spec and returns the
+// Warning due, which is once per generation.
+func noteDeprecatedFields(eph *ntnv1alpha1.SatelliteEphemeris) string {
+	//nolint:staticcheck // reading the deprecated field is the point
+	if eph.Spec.Satellites == nil || eph.Spec.Satellites.Constellation == "" {
+		meta.RemoveStatusCondition(&eph.Status.Conditions, ntnv1alpha1.ConditionDeprecatedFieldInUse)
+		return ""
+	}
+	const msg = "spec.satellites.constellation is deprecated and filters nothing; " +
+		"use spec.satellites.noradIDs or select the group in spec.source.url"
+	episode := conditionEpisodeChanged(
+		meta.FindStatusCondition(eph.Status.Conditions, ntnv1alpha1.ConditionDeprecatedFieldInUse),
+		metav1.ConditionTrue, reasonConstellationSet, eph.Generation)
+	meta.SetStatusCondition(&eph.Status.Conditions, metav1.Condition{
+		Type: ntnv1alpha1.ConditionDeprecatedFieldInUse, Status: metav1.ConditionTrue,
+		Reason: reasonConstellationSet, Message: msg, ObservedGeneration: eph.Generation,
+	})
+	if !episode {
+		return ""
+	}
+	return msg
 }
 
 // Reconcile fetches GP data, computes pass predictions, and updates status.
@@ -267,6 +299,7 @@ func (r *SatelliteEphemerisReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// 1 to 3 km a day from the element epoch (findings.md I-17). v1alpha1 admission has
 	// no bounds, so both are enforced here (ADR 0010).
 	effectiveInterval, clampWarning := r.clampRefreshInterval(ctx, eph)
+	clampWarning.deprecation = noteDeprecatedFields(eph)
 	now := r.now()
 
 	// Step 3: Can this reconcile be answered from cache WITHOUT contacting the source?

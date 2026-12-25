@@ -303,6 +303,8 @@ const (
 	// controller always sets it explicitly, so False and absent are distinct. It lets
 	// the clamp be surfaced once per episode instead of a Warning every reconcile.
 	ConditionRefreshIntervalClamped = "RefreshIntervalClamped"
+	// ConditionDeprecatedFieldInUse is True while the spec sets a deprecated field.
+	ConditionDeprecatedFieldInUse = "DeprecatedFieldInUse"
 )
 
 // +kubebuilder:object:root=true

@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akhenakh/sgp4"
+	"github.com/thc1006/ntn-operators/pkg/ephemeris"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -227,5 +230,68 @@ func TestReconcile_RefreshIntervalClamped_NoEventBeforePersist(t *testing.T) {
 	_, _ = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
 	if n := countClamp(); n != 1 {
 		t.Fatalf("the retry after a conflict must emit exactly one clamp Warning, got %d", n)
+	}
+}
+
+// spec.satellites.constellation filters nothing, so setting it warns once per generation.
+func TestReconcile_DeprecatedConstellation_WarnsOncePerGeneration(t *testing.T) {
+	sch := makeScheme(t)
+	eph := &ntnv1alpha1.SatelliteEphemeris{
+		ObjectMeta: metav1.ObjectMeta{Name: "e", Namespace: "default", Generation: 1},
+		Spec: ntnv1alpha1.SatelliteEphemerisSpec{
+			Source: ntnv1alpha1.EphemerisSource{Type: "CelesTrak", URL: "https://celestrak.org/x"},
+			//nolint:staticcheck // the deprecated field is under test
+			Satellites: &ntnv1alpha1.SatelliteSelector{Constellation: "oneweb"},
+		},
+	}
+	cli := fake.NewClientBuilder().WithScheme(sch).WithObjects(eph).WithStatusSubresource(eph).Build()
+	rec := events.NewFakeRecorder(20)
+	// A successful fetch, so that the second reconcile reaches the status write too.
+	r := &SatelliteEphemerisReconciler{Client: cli, Scheme: sch, Recorder: rec,
+		Fetcher: &mockGPFetcher{result: ephemeris.GPFetchResult{
+			OMMs: []sgp4.OMM{testISSOMM()}, SatelliteCount: 1, FetchedAt: time.Now()}}}
+	key := client.ObjectKeyFromObject(eph)
+
+	reconcileTwice := func() (warnings int, cond *metav1.Condition) {
+		t.Helper()
+		for range 2 {
+			_, _ = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
+		}
+		for len(rec.Events) > 0 {
+			if strings.Contains(<-rec.Events, ntnv1alpha1.ConditionDeprecatedFieldInUse) {
+				warnings++
+			}
+		}
+		got := &ntnv1alpha1.SatelliteEphemeris{}
+		if err := cli.Get(context.Background(), key, got); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		return warnings, meta.FindStatusCondition(got.Status.Conditions, ntnv1alpha1.ConditionDeprecatedFieldInUse)
+	}
+
+	if n, c := reconcileTwice(); n != 1 || c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("set: %d warnings, condition %+v; want 1 and True", n, c)
+	}
+
+	edit := func(constellation string, generation int64) {
+		t.Helper()
+		got := &ntnv1alpha1.SatelliteEphemeris{}
+		if err := cli.Get(context.Background(), key, got); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		//nolint:staticcheck // the deprecated field is under test
+		got.Spec.Satellites.Constellation = constellation
+		got.Generation = generation
+		if err := cli.Update(context.Background(), got); err != nil {
+			t.Fatalf("edit: %v", err)
+		}
+	}
+	edit("starlink", 2)
+	if n, c := reconcileTwice(); n != 1 || c == nil || c.ObservedGeneration != 2 {
+		t.Fatalf("next generation: %d warnings, condition %+v; want 1 at generation 2", n, c)
+	}
+	edit("", 3)
+	if n, c := reconcileTwice(); n != 0 || c != nil {
+		t.Fatalf("cleared: %d warnings, condition %+v; want neither", n, c)
 	}
 }

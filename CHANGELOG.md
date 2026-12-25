@@ -135,6 +135,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Setting `spec.satellites.constellation` now raises a `DeprecatedFieldInUse` condition and
+  Warning (#214).** The field filters nothing, so a SatelliteEphemeris that relies on it tracks the
+  whole source feed.
 - **The OLM bundle ships the metrics Service and a reader ClusterRole (#425).** Bind
   `ntn-operators-olm-metrics-reader` to the scraper's ServiceAccount with a ClusterRoleBinding and
   scrape `ntn-operators-controller-manager-metrics-service` on port 8443. The CSV's pod gains the
