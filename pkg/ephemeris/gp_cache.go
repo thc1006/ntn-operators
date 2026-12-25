@@ -39,8 +39,8 @@ type gpCacheEntry struct {
 	used               uint64
 }
 
-// gpCache answers 304 replies. URLs come from CRs and change over time, so it drops the
-// least recently used. The zero value is ready to use.
+// gpCache holds last bodies, for 304 replies and reuse. URLs come from CRs and change over
+// time, so it drops the least recently used. The zero value is ready to use.
 type gpCache struct {
 	mu      sync.Mutex
 	entries map[string]gpCacheEntry
