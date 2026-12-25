@@ -332,6 +332,35 @@ var _ = Describe("GroundStationLifecycle Controller", func() {
 			rfCond := meta.FindStatusCondition(updated.Status.Conditions, ntnv1alpha1.ConditionRFLinkHealthy)
 			Expect(rfCond).NotTo(BeNil())
 			Expect(rfCond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(updated.Status.LastHealthCheck).To(BeNil(), "the check did not succeed")
+		})
+
+		It("keeps the last successful check during an update", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			DeferCleanup(server.Close)
+
+			gs := &ntnv1alpha1.GroundStationLifecycle{
+				ObjectMeta: metav1.ObjectMeta{Name: gsName, Namespace: namespace},
+				Spec: ntnv1alpha1.GroundStationLifecycleSpec{
+					Hardware:   ntnv1alpha1.HardwareSpec{Vendor: "ennoconn", Model: "rugged-edge-5000"},
+					Deployment: ntnv1alpha1.DeploymentSpec{Location: ntnv1alpha1.GeoLocation{Lat: "25.0330", Lon: "121.5654"}},
+					Monitoring: &ntnv1alpha1.MonitoringSpec{Endpoint: server.URL},
+				},
+			}
+			Expect(k8sClient.Create(context.Background(), gs)).To(Succeed())
+			before := metav1.NewTime(fixedNow.Add(-time.Hour))
+			gs.Status.Phase = ntnv1alpha1.PhaseUpdating
+			gs.Status.LastHealthCheck = &before
+			Expect(k8sClient.Status().Update(context.Background(), gs)).To(Succeed())
+
+			_, err := reconcileGS(newReconciler(server.Client()))
+			Expect(err).NotTo(HaveOccurred())
+
+			updated := getGS()
+			Expect(updated.Status.Phase).To(Equal(ntnv1alpha1.PhaseUpdating))
+			Expect(updated.Status.LastHealthCheck.Time).To(BeTemporally("==", before.Time))
 		})
 	})
 

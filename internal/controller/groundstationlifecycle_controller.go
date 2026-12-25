@@ -388,14 +388,11 @@ func (r *GroundStationLifecycleReconciler) reconcileHealth(
 		gs.Status.Phase = ntnv1alpha1.PhaseRunning
 	}
 
-	// Only set lastHealthCheck when the overall health is successful.
-	if gs.Status.Phase == ntnv1alpha1.PhaseRunning || gs.Status.Phase == ntnv1alpha1.PhaseUpdating {
-		gs.Status.LastHealthCheck = &metav1.Time{Time: now}
-	}
-
 	// Optional HTTP health endpoint.
+	endpointFailed := false
 	if gs.Spec.Monitoring != nil && gs.Spec.Monitoring.Endpoint != "" {
 		healthy := r.checkHTTPEndpoint(ctx, gs.Spec.Monitoring.Endpoint)
+		endpointFailed = !healthy
 		rfStatus := metav1.ConditionTrue
 		rfReason := "EndpointHealthy"
 		rfMsg := "Monitoring endpoint returned 2xx"
@@ -417,6 +414,12 @@ func (r *GroundStationLifecycleReconciler) reconcileHealth(
 	} else {
 		// Endpoint not configured; remove stale RFLinkHealthy condition.
 		meta.RemoveStatusCondition(&gs.Status.Conditions, ntnv1alpha1.ConditionRFLinkHealthy)
+	}
+
+	// lastHealthCheck is the last successful check, so a failed endpoint leaves it.
+	running := gs.Status.Phase == ntnv1alpha1.PhaseRunning || gs.Status.Phase == ntnv1alpha1.PhaseUpdating
+	if running && !endpointFailed {
+		gs.Status.LastHealthCheck = &metav1.Time{Time: now}
 	}
 }
 

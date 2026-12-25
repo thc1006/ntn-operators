@@ -539,6 +539,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **No pass window is published past the point where a satellite stops propagating.** SGP4 can
   return positions again hours after it reports decay, and those were listed as passes. A failure that
   happened before the prediction starts is still not looked for.
+- **A failed monitoring endpoint check no longer advances `lastHealthCheck`.** The timestamp was set
+  before the endpoint was asked, so a station in `Degraded` for a failing endpoint still showed a
+  recent successful check.
 - **A long upstream error no longer blocks an object's status.** A condition message over 32768
   characters, for example from a Prometheus error, made the API server refuse the whole status
   write. Messages are now cut to fit.
