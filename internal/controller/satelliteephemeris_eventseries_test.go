@@ -38,7 +38,7 @@ import (
 var _ = Describe("SatelliteEphemeris events via the real events.k8s.io broadcaster", func() {
 	var (
 		recorder    events.EventRecorder
-		stopSink    chan struct{}
+		stopSink    context.CancelFunc
 		broadcaster events.EventBroadcaster
 	)
 
@@ -46,13 +46,14 @@ var _ = Describe("SatelliteEphemeris events via the real events.k8s.io broadcast
 		clientset, err := kubernetes.NewForConfig(cfg)
 		Expect(err).NotTo(HaveOccurred())
 		broadcaster = events.NewBroadcaster(&events.EventSinkImpl{Interface: clientset.EventsV1()})
-		stopSink = make(chan struct{})
-		broadcaster.StartRecordingToSink(stopSink)
+		var sinkCtx context.Context
+		sinkCtx, stopSink = context.WithCancel(context.Background())
+		Expect(broadcaster.StartRecordingToSinkWithContext(sinkCtx)).To(Succeed())
 		recorder = broadcaster.NewRecorder(scheme.Scheme, "satelliteephemeris-controller")
 	})
 
 	AfterEach(func() {
-		close(stopSink)
+		stopSink()
 		broadcaster.Shutdown()
 	})
 
