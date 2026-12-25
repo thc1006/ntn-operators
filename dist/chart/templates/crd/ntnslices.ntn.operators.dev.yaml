@@ -39,8 +39,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          NTNSlice manages terrestrial-satellite network slice failover,
-          QoS mapping, and session continuity for NTN enterprise services.
+          NTNSlice manages terrestrial-satellite network slice failover
+          and QoS mapping for NTN enterprise services.
         properties:
           apiVersion:
             description: |-
@@ -537,7 +537,7 @@ spec:
                 type: string
               sessionCount:
                 description: sessionCount is the number of active sessions on this
-                  slice.
+                  slice. Nothing sets it in this version.
                 type: integer
             type: object
         required:

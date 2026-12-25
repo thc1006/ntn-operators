@@ -17,7 +17,7 @@ This chart installs four Custom Resource Definitions:
 | `SatelliteEphemeris` | `sateph` | GP data fetching (CelesTrak/SpaceTrack), SGP4 propagation, pass prediction |
 | `GroundStationLifecycle` | `gs` | Ground station health monitoring, firmware OTA, GitOps config |
 | `NTNCellConfig` | — | NTN cell parameters (SIB19, ephemeris, TA) pushed to gNB via provider |
-| `NTNSlice` | `nts` | Terrestrial-satellite failover, QoS mapping, session continuity |
+| `NTNSlice` | `nts` | Terrestrial-satellite failover and QoS mapping |
 
 ## Values
 

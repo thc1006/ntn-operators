@@ -364,7 +364,7 @@ type NTNSliceStatus struct {
 	// +optional
 	FailoverCount int `json:"failoverCount,omitempty"`
 
-	// sessionCount is the number of active sessions on this slice.
+	// sessionCount is the number of active sessions on this slice. Nothing sets it in this version.
 	// +optional
 	SessionCount int `json:"sessionCount,omitempty"`
 
@@ -433,8 +433,8 @@ const (
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="FailoverReady")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// NTNSlice manages terrestrial-satellite network slice failover,
-// QoS mapping, and session continuity for NTN enterprise services.
+// NTNSlice manages terrestrial-satellite network slice failover
+// and QoS mapping for NTN enterprise services.
 type NTNSlice struct {
 	metav1.TypeMeta `json:",inline"`
 
