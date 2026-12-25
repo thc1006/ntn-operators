@@ -539,6 +539,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write. Messages are now cut to fit.
 - **Element sets with an orbit angle over 360 degrees are dropped.** The SGP4 library does not
   reduce angles, so an absurd value left the satellite standing still.
+- **Objects with the same Space-Track account and query URL share one download for an hour.** Each
+  asked for itself, and Space-Track's guidelines allow one GP query an hour.
 - **The generated gNB config has the `sib2` block OCUDU needs.** It scheduled SIB2 without one, and
   the gNB exits on that with `SIB-2 cannot be scheduled without SIB2 config`. OCUDU 26.10 and 26.12
   still refuse the config, which lacks `epoch_timestamp`.

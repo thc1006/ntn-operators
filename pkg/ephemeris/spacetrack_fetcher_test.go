@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const loginPath = "/ajaxauth/login"
@@ -551,5 +552,71 @@ func TestSpaceTrackFetcher_CredentialsUnchangedNoRelogin(t *testing.T) {
 	}
 	if loginCount.Load() != 1 {
 		t.Errorf("expected 1 login (same creds = no re-login), got %d", loginCount.Load())
+	}
+}
+
+// Space-Track asks for one GP query an hour, so CRs with the same account and query share it.
+func TestSpaceTrackFetcher_SharesARecentQuery(t *testing.T) {
+	var queries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == loginPath {
+			http.SetCookie(w, &http.Cookie{Name: "chocolatechip", Value: "s", Path: "/"})
+			_, _ = fmt.Fprint(w, `""`)
+			return
+		}
+		queries.Add(1)
+		switch r.URL.Path {
+		case "/empty":
+			_, _ = fmt.Fprint(w, `[]`)
+		case "/error":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			_, _ = fmt.Fprint(w, sampleOMMJSON)
+		}
+	}))
+	defer server.Close()
+
+	start := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
+	now := start
+	fetcher := NewSpaceTrackFetcher(server.Client(), server.URL)
+	fetcher.MinQueryInterval = SpaceTrackQueryInterval
+	fetcher.ShareCache(NewCelesTrakFetcher(server.Client()))
+	fetcher.now = func() time.Time { return now }
+
+	fetch := func(password, path string, wantReused bool, wantQueries int32) GPFetchResult {
+		t.Helper()
+		got, err := fetcher.FetchWithCredentials(context.Background(), server.URL+path, "user", password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Reused != wantReused || got.SatelliteCount != 1 || queries.Load() != wantQueries {
+			t.Fatalf("reused=%t count=%d queries=%d, want %t, 1, %d",
+				got.Reused, got.SatelliteCount, queries.Load(), wantReused, wantQueries)
+		}
+		return got
+	}
+	fetch("pass", "/a", false, 1)
+	now = start.Add(SpaceTrackQueryInterval - time.Second)
+	if got := fetch("pass", "/a", true, 1); !got.FetchedAt.Equal(start) {
+		t.Errorf("reused answer dated %s, want the download at %s", got.FetchedAt, start)
+	}
+	fetch("other", "/a", false, 2)
+	fetch("pass", "/b", false, 3)
+	now = start.Add(SpaceTrackQueryInterval)
+	fetch("pass", "/a", false, 4)
+
+	// Another account asks for itself, an empty answer is reused, and an error is not.
+	for _, c := range []struct {
+		user, path string
+		want       int32
+	}{
+		{"user2", "/a", 5},
+		{"user", "/empty", 6}, {"user", "/empty", 6},
+		{"user", "/error", 7}, {"user", "/error", 8},
+	} {
+		_, _ = fetcher.FetchWithCredentials(context.Background(), server.URL+c.path, c.user, "pass")
+		if got := queries.Load(); got != c.want {
+			t.Fatalf("%s %s: queries=%d, want %d", c.user, c.path, got, c.want)
+		}
 	}
 }

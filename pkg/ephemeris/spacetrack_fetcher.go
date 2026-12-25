@@ -19,6 +19,8 @@ package ephemeris
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +44,12 @@ import (
 // retry on 401. Credentials are passed per-Fetch call so multiple CRs with
 // different Secrets don't interfere.
 type SpaceTrackFetcher struct {
+	// MinQueryInterval is how long an account's answer to a query is reused; zero disables it.
+	MinQueryInterval time.Duration
+
+	cache *gpCache
+	now   func() time.Time // test clock; nil means time.Now
+
 	httpClient *http.Client
 	baseURL    string // e.g., "https://www.space-track.org"
 
@@ -83,7 +91,28 @@ func NewSpaceTrackFetcher(httpClient *http.Client, baseURL string) *SpaceTrackFe
 	return &SpaceTrackFetcher{
 		httpClient: httpClient,
 		baseURL:    baseURL,
+		cache:      &gpCache{},
 	}
+}
+
+// SpaceTrackQueryInterval is the shortest gap Space-Track's guidelines allow between GP queries.
+const SpaceTrackQueryInterval = time.Hour
+
+// ShareCache keeps answers in c's cache, so both fetchers stay within one memory budget.
+func (f *SpaceTrackFetcher) ShareCache(c *CelesTrakFetcher) { f.cache = &c.cache }
+
+func (f *SpaceTrackFetcher) time() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now()
+}
+
+// queryKey names one account's answer to one query. The password is part of it, so a different
+// one reaches Space-Track. The prefix keeps it apart from the CelesTrak URLs in the cache.
+func queryKey(username, password, gpURL string) string {
+	sum := sha256.Sum256([]byte(username + "\x00" + password))
+	return "spacetrack:" + hex.EncodeToString(sum[:]) + " " + gpURL
 }
 
 // SetCredentials sets the SpaceTrack login credentials.
@@ -166,7 +195,13 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 	// across the login+fetch sequence when sharing a single authenticated
 	// session. The response is decoded as it arrives, so that happens under the lock too.
 	f.mu.Lock()
-	now := time.Now()
+	now := f.time()
+	key := queryKey(username, password, gpURL)
+	// An empty answer counts too. A miss has a zero time, so it is never recent.
+	if e := f.cache.get(key); now.Sub(e.confirmed) < f.MinQueryInterval {
+		f.mu.Unlock()
+		return GPFetchResult{OMMs: e.omms, SatelliteCount: len(e.omms), FetchedAt: e.confirmed, Reused: true}, nil
+	}
 
 	needLogin := !f.loggedIn || f.activeUsername != username || f.activePassword != password
 	if needLogin {
@@ -194,6 +229,9 @@ func (f *SpaceTrackFetcher) FetchWithCredentials(
 		omms, err = f.doFetchGP(ctx, gpURL)
 	}
 
+	if err == nil && f.MinQueryInterval > 0 {
+		f.cache.put(key, gpCacheEntry{omms: omms, confirmed: now})
+	}
 	f.mu.Unlock()
 
 	if err != nil {

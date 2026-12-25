@@ -286,6 +286,8 @@ func main() {
 		netutil.NewSafeHTTPClient(30*time.Second),
 		"https://www.space-track.org",
 	)
+	spaceTrackFetcher.MinQueryInterval = ephemeris.SpaceTrackQueryInterval
+	spaceTrackFetcher.ShareCache(celesTrak)
 	if err := (&controller.SatelliteEphemerisReconciler{
 		Client:                  mgr.GetClient(),
 		APIReader:               mgr.GetAPIReader(),
