@@ -84,7 +84,7 @@ spec:
         kind: NTNCellConfig
         name: ntncellconfigs.ntn.operators.dev
         version: v1alpha1
-      - description: Manages terrestrial-satellite network slice failover, QoS mapping, and session continuity.
+      - description: Manages terrestrial-satellite network slice failover and QoS mapping.
         displayName: NTN Slice
         kind: NTNSlice
         name: ntnslices.ntn.operators.dev

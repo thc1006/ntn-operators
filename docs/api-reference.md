@@ -2280,8 +2280,8 @@ with respect to the current state of the instance.<br/>
 
 
 
-NTNSlice manages terrestrial-satellite network slice failover,
-QoS mapping, and session continuity for NTN enterprise services.
+NTNSlice manages terrestrial-satellite network slice failover
+and QoS mapping for NTN enterprise services.
 
 <table>
     <thead>
@@ -2982,7 +2982,7 @@ flap clocks stay in-memory (losing them only delays a switch, never advances one
         <td><b>sessionCount</b></td>
         <td>integer</td>
         <td>
-          sessionCount is the number of active sessions on this slice.<br/>
+          sessionCount is the number of active sessions on this slice. Nothing sets it in this version.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
