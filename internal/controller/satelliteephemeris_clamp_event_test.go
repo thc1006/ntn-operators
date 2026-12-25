@@ -37,7 +37,7 @@ import (
 // must warn ONCE per episode (per spec) instead. The clamp is evaluated in Step 2
 // before the fetch, so it fires regardless of the fetch outcome; a fetch error here
 // just exercises that the RefreshIntervalClamped condition still persists (via
-// handleFetchError's status write), which is what makes the second reconcile a no-op.
+// handleFetchError's status write), so the second reconcile does not warn again.
 func TestReconcile_RefreshIntervalClamped_EmitsOncePerEpisode(t *testing.T) {
 	sch := makeScheme(t)
 	eph := &ntnv1alpha1.SatelliteEphemeris{
@@ -62,6 +62,8 @@ func TestReconcile_RefreshIntervalClamped_EmitsOncePerEpisode(t *testing.T) {
 
 	key := client.ObjectKeyFromObject(eph)
 	for range 2 {
+		// Without this the retry hold ends the second reconcile before the status write.
+		r.fetchHold.Delete(key)
 		// The fetch error surfaces as a reconcile error; irrelevant to the clamp
 		// assertion (which fires in Step 2, before the fetch).
 		_, _ = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
