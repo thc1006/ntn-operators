@@ -40,6 +40,8 @@ import (
 var (
 	ErrRateLimited = errors.New("rate limited by upstream (HTTP 403)")
 	ErrBadResponse = errors.New("unexpected HTTP response")
+	// ErrUnusableAnswer marks a body whose first token is not "[", or that is over a decode limit.
+	ErrUnusableAnswer = errors.New("unusable answer from the source")
 	// ErrInvalidSourceURL marks a spec.source.url that a fetcher rejects up front (e.g. a
 	// Space-Track query URL off the trusted origin). It is a PERMANENT configuration error —
 	// retrying cannot fix it — so the caller must classify it non-requeuing/slow, not loop it

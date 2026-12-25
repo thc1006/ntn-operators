@@ -108,7 +108,7 @@ type heldFetch struct {
 }
 
 // holdFetch records when an object with no cache may ask its source again, and returns the
-// delay. Transient errors ramp as with a cache but stop at maxColdFetchBackoff.
+// delay. Transient errors ramp as with a cache and, unless unusable, stop at maxColdFetchBackoff.
 func (r *SatelliteEphemerisReconciler) holdFetch(
 	key types.NamespacedName, eph *ntnv1alpha1.SatelliteEphemeris, fetchErr error, effectiveInterval time.Duration,
 ) time.Duration {
@@ -119,7 +119,7 @@ func (r *SatelliteEphemerisReconciler) holdFetch(
 		}
 	}
 	delay := fetchRetryDelay(fetchErr, effectiveInterval, h.failures)
-	if h.class == fetchErrTransient {
+	if h.class == fetchErrTransient && !errors.Is(fetchErr, ephemeris.ErrUnusableAnswer) {
 		delay = min(delay, maxColdFetchBackoff)
 	}
 	h.until = r.now().Add(delay)
@@ -753,7 +753,7 @@ type cachedFetch struct {
 	// lastFetchErr is the failure that armed nextFetchAttempt, replayed on each backoff-serve
 	// so the degraded status/condition/event stays truthful about WHY we are on cache.
 	lastFetchErr error
-	// fetchFailures counts consecutive failures, for the transient-error backoff ramp.
+	// fetchFailures counts consecutive failures, for the transient-class delays.
 	fetchFailures int
 	// retryKey pins the backoff to the credential/interval inputs it was built from. The
 	// payload key (fetchKey) deliberately ignores those, so without this an operator who fixed
@@ -812,6 +812,12 @@ func fetchRetryDelay(fetchErr error, effectiveInterval time.Duration, failures i
 	case requestRejected(fetchErr):
 		// The usage policy has machine clients stop on these.
 		return effectiveInterval
+	case errors.Is(fetchErr, ephemeris.ErrUnusableAnswer):
+		// The first failure may be a passing error page; later ones wait the refresh floor.
+		if failures <= 1 {
+			return serverErrorBackoff
+		}
+		return minRefreshInterval
 	default:
 		// Transient (network/5xx): ramp 1m, 2m, 4m … capped at the refresh interval. Bounded
 		// exponent so the shift cannot overflow.
@@ -826,12 +832,12 @@ func fetchRetryDelay(fetchErr error, effectiveInterval time.Duration, failures i
 
 // fetchErrClass buckets a failed fetch by its retry STRATEGY (mirrors fetchRetryDelay's switch).
 // It exists so applyFetchBackoff can tell when the retry EPISODE crossed a class boundary: only
-// the transient branch of fetchRetryDelay consumes the consecutive-failure count, so a run of one
-// class must not carry its count into the next.
+// transient-class delays read the consecutive-failure count, so a run of one class must not carry
+// its count into the next.
 type fetchErrClass int
 
 const (
-	fetchErrTransient   fetchErrClass = iota // network/DNS/5xx/timeout/parse: the 1m,2m,4m… ramp
+	fetchErrTransient   fetchErrClass = iota // network/DNS/5xx/timeout and decode errors, unusable answers included
 	fetchErrRateLimited                      // HTTP 403 / Retry-After: honor the source's cadence
 	fetchErrAuth                             // bad credentials: bounded re-probe (maxAuthRetryBackoff)
 	fetchErrNotAllowed                       // redirect off the source-host allow-list: once per interval
@@ -862,7 +868,7 @@ func classifyFetchErrClass(err error) fetchErrClass {
 // arms nextFetchAttempt. It RESTARTS the ramp (fetchFailures→0 before the ++) when the retry
 // EPISODE changes, so an accumulated count never leaks into a delay that was never meant to see it:
 //
-//   - New error class. Only fetchRetryDelay's transient branch reads fetchFailures; the auth and
+//   - New error class. Only the transient class reads fetchFailures; the auth and
 //     rate-limit branches return a fixed/interval-derived delay and IGNORE it. So without this a
 //     run of auth failures (each incrementing the count) would slam the FIRST following transient
 //     failure straight to 1m<<N — up to the whole refresh interval (24h) — instead of the 1-minute
@@ -2054,7 +2060,7 @@ func (r *SatelliteEphemerisReconciler) obtainOMMs(
 //     the source into a firewall block / account suspension.
 //   - auth failure: a persistent config error; slow requeue, surfaced by condition.
 //   - a rejected request (404 and the like): slow requeue.
-//   - anything else (timeout, DNS, 5xx, parse): transient, returned as an error so it
+//   - anything else (timeout, DNS, 5xx, an unusable answer): returned as an error so it
 //     counts as a reconcile error. holdFetch or the cache backoff paces the fetch.
 func classifyFetchError(fetchErr error, effectiveInterval time.Duration) (reason string, requeueAfter time.Duration, returnAsError bool) {
 	switch {

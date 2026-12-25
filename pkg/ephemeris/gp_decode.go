@@ -40,7 +40,7 @@ func decodeOMMs(r io.Reader) ([]sgp4.OMM, error) {
 	window := &windowReader{r: body, end: maxElementSetBytes}
 	omms, err := decodeArray(json.NewDecoder(window), window)
 	if body.N == 0 {
-		return nil, fmt.Errorf("response body exceeds %d bytes limit", maxResponseBody)
+		return nil, fmt.Errorf("%w: response body exceeds %d bytes limit", ErrUnusableAnswer, maxResponseBody)
 	}
 	return omms, err
 }
@@ -48,16 +48,20 @@ func decodeOMMs(r io.Reader) ([]sgp4.OMM, error) {
 func decodeArray(dec *json.Decoder, window *windowReader) ([]sgp4.OMM, error) {
 	dec.UseNumber() // or Token quotes an oversized number in its error
 	start, err := dec.Token()
+	// A cut array never fails like this on its first token.
+	if _, syntax := errors.AsType[*json.SyntaxError](err); syntax {
+		return nil, fmt.Errorf("%w: not a JSON array: %w", ErrUnusableAnswer, err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if start != json.Delim('[') {
-		return nil, errors.New("not a JSON array")
+		return nil, fmt.Errorf("%w: not a JSON array", ErrUnusableAnswer)
 	}
 	var omms []sgp4.OMM
 	for dec.More() {
 		if len(omms) == maxElementSets {
-			return nil, fmt.Errorf("more than %d element sets", maxElementSets)
+			return nil, fmt.Errorf("%w: more than %d element sets", ErrUnusableAnswer, maxElementSets)
 		}
 		var rec gpRecord
 		if err := dec.Decode(&rec); err != nil {
@@ -66,7 +70,7 @@ func decodeArray(dec *json.Decoder, window *windowReader) ([]sgp4.OMM, error) {
 		o := rec.omm()
 		if len(o.ObjectName)+len(o.ObjectID)+len(o.EpochStr)+len(o.ClassificationType)+
 			len(o.CenterName)+len(o.RefFrame)+len(o.TimeSystem)+len(o.MeanElementTheory) > maxStringBytes {
-			return nil, fmt.Errorf("element set strings exceed %d bytes", maxStringBytes)
+			return nil, fmt.Errorf("%w: element set strings exceed %d bytes", ErrUnusableAnswer, maxStringBytes)
 		}
 		omms = append(omms, o)
 		window.end = dec.InputOffset() + maxElementSetBytes
@@ -91,7 +95,7 @@ type windowReader struct {
 
 func (w *windowReader) Read(p []byte) (int, error) {
 	if w.n >= w.end {
-		return 0, fmt.Errorf("element set exceeds %d bytes", maxElementSetBytes)
+		return 0, fmt.Errorf("%w: element set exceeds %d bytes", ErrUnusableAnswer, maxElementSetBytes)
 	}
 	p = p[:min(int64(len(p)), w.end-w.n)]
 	n, err := w.r.Read(p)
