@@ -75,6 +75,16 @@ Steps:
 7. The GitHub Release is auto-flagged as pre-release whenever the
    tag carries any pre-release identifier (the `-rc` / `-beta` /
    similar suffix), so nothing further is required on the UI.
+8. Submit the final version to OperatorHub. Copy the contents of `bundle/` as of tag
+   `vX.Y.Z` to `operators/ntn-operators/X.Y.Z/` in
+   [k8s-operatorhub/community-operators](https://github.com/k8s-operatorhub/community-operators),
+   run `operator-sdk bundle validate --select-optional suite=operatorframework` on the
+   copy, and open a PR with a signed-off commit. Do not copy from `main`, whose CRDs can
+   be newer than the released image.
+
+   For `v0.7.0`, first apply the CSV changes of #420 and #424 to the copy and drop
+   `spec.skipRange` (#423). Without #420 no controller starts (#422), and
+   `bundle validate` does not catch that.
 
 ## Breaking changes
 
