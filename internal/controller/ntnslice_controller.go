@@ -349,6 +349,8 @@ func (r *NTNSliceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		// meaningful once metrics were actually read (qualityReliable).
 		r.reportInertTriggers(ns, slice.InertTriggers(ns.Spec.FailoverPolicy.Triggers, metrics), &pending)
 	} else {
+		// FailoverReady is Unknown here, so no candidate backs it.
+		ns.Status.ContactCandidate = nil
 		// Metrics are unreliable, so whether a trigger is inert or sourced cannot be
 		// evaluated. Report TriggersReady=Unknown for THIS generation rather than leave
 		// a stale True/False from the last reliable reconcile (a condition must not lie

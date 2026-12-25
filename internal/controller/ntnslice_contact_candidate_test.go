@@ -12,14 +12,19 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	ntnv1alpha1 "github.com/thc1006/ntn-operators/api/v1alpha1"
+	slicemetrics "github.com/thc1006/ntn-operators/pkg/slice/metrics"
 )
 
 // candidateEph builds an ephemeris whose windows/states the caller supplies, with predictions
@@ -181,5 +186,41 @@ func TestContactCandidate_PredictionUnavailableIsNotAReadFailure(t *testing.T) {
 	}
 	if ev.candidate != nil {
 		t.Errorf("candidate %+v built from predictions the producer disowned", ev.candidate)
+	}
+}
+
+// Without usable metrics FailoverReady is Unknown, so no earlier candidate may stay.
+func TestReconcile_UnreliableMetricsClearContactCandidate(t *testing.T) {
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	sch := makeScheme(t)
+	stale := slicemetrics.Result{Stale: true, LastFreshAt: now.Add(-metricsMaxStaleness - time.Second)}
+	for name, reader := range map[string]fakeReader{
+		"read error":   {err: errors.New("boom")},
+		"stale beyond": {res: stale},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ns := candidateSlice()
+			ns.Status.ContactCandidate = &ntnv1alpha1.ContactCandidate{NoradID: 25544, Satellite: "A"}
+			cli := fake.NewClientBuilder().WithScheme(sch).
+				WithObjects(candidateEph(nil, nil), ns).WithStatusSubresource(ns).Build()
+			r := &NTNSliceReconciler{Client: cli, Scheme: sch, Now: func() time.Time { return now },
+				ReaderProvider: fakeReaderProvider{reader: reader}}
+
+			key := client.ObjectKeyFromObject(ns)
+			if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			got := &ntnv1alpha1.NTNSlice{}
+			if err := cli.Get(context.Background(), key, got); err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			ready := meta.FindStatusCondition(got.Status.Conditions, ntnv1alpha1.ConditionFailoverReady)
+			if ready == nil || ready.Status != metav1.ConditionUnknown {
+				t.Fatalf("FailoverReady = %+v, want Unknown", ready)
+			}
+			if got.Status.ContactCandidate != nil {
+				t.Errorf("contactCandidate = %+v, want none", got.Status.ContactCandidate)
+			}
+		})
 	}
 }
