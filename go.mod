@@ -10,7 +10,7 @@ require (
 	github.com/onsi/gomega v1.46.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/prometheus/common v0.74.0
+	github.com/prometheus/common v0.75.0
 	golang.org/x/net v0.65.0
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
